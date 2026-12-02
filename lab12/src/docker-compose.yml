@@ -1,0 +1,78 @@
+name: lab12
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: supportdb
+      POSTGRES_USER: support
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      TZ: UTC
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "support", "-d", "supportdb"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  web:
+    image: lab12-web
+    build:
+      context: .
+      dockerfile_inline: |
+        FROM alpine:3.22
+        RUN --mount=type=secret,id=proxy_ca           if [ -f /run/secrets/proxy_ca ]; then export SSL_CERT_FILE=/run/secrets/proxy_ca; fi;           apk add --no-cache ca-certificates php84 php84-pdo_pgsql php84-mbstring php84-pecl-redis php84-curl php84-pcntl
+        RUN ln -s /usr/bin/php84 /usr/local/bin/php
+        WORKDIR /app
+    init: true
+    command: ["php", "-S", "0.0.0.0:8000", "-t", "public", "public/index.php"]
+    ports:
+      - "127.0.0.1:${APP_PORT:-8022}:8000"
+    volumes: &app_volumes
+      - .:/app:ro
+      - reports:/app/storage/reports
+    environment: &app_env
+      APP_DEBUG: ${APP_DEBUG:-0}
+      CACHE_ENABLED: ${CACHE_ENABLED:-1}
+      PHP_CLI_SERVER_WORKERS: 4
+      TZ: UTC
+      DB_HOST: db
+      DB_NAME: supportdb
+      DB_USER: support
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD}
+      REDIS_HOST: redis
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-Y", "off", "-q", "--spider", "http://127.0.0.1:8000/client/"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+  worker:
+    image: lab12-web
+    init: true
+    command: ["php", "bin/worker.php"]
+    stop_grace_period: 30s
+    environment: *app_env
+    volumes: *app_volumes
+    depends_on:
+      web:
+        condition: service_healthy
+
+volumes:
+  db_data:
+  redis_data:
+  reports:
