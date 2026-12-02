@@ -1,53 +1,55 @@
--- =====================================================================
--- Лабораторная работа №12. SQL-запросы для анализа журнала событий (таблица events).
--- Запуск всех запросов: php bin/analytics.php  (или по одному в psql:
---   docker compose exec db psql -U postgres -d taskapp, затем вставить текст запроса).
--- Перед запуском наполните журнал данными: php bin/seed-events.php (20 000 событий за 30 дней).
--- Каждый запрос начинается со строки «-- @query название» и заканчивается точкой с запятой.
--- Время в таблице хранится как TIMESTAMPTZ; «день» считается по времени сервера базы данных (в Docker это UTC).
--- =====================================================================
+-- Лабораторная работа №12. Все границы времени и группировки считаются в UTC.
+-- Выполнить целиком: php bin/analytics.php (или запустить этот файл в psql).
 
--- @query 0. Пример (ГОТОВО): сколько событий и какая доля ошибок по дням (последние 7 дней)
-SELECT occurred_at::date                                              AS day,
-       COUNT(*)                                                       AS total,
-       COUNT(*) FILTER (WHERE type = 'server_error')                  AS errors,
-       ROUND(100.0 * COUNT(*) FILTER (WHERE type = 'server_error') / COUNT(*), 2) AS error_percent
+-- @query 0. Доля серверных ошибок и число неудачных входов по дням за неделю
+SELECT occurred_at::date AS day,
+       COUNT(*) AS total,
+       COUNT(*) FILTER (WHERE type = 'server_error') AS errors,
+       ROUND(100.0 * COUNT(*) FILTER (WHERE type = 'server_error') / COUNT(*), 2) AS error_percent,
+       COUNT(*) FILTER (WHERE type = 'login_failed') AS failed_logins
 FROM events
-WHERE occurred_at >= now() - interval '7 days'
+WHERE occurred_at >= NOW() - INTERVAL '7 days'
 GROUP BY day
 ORDER BY day;
 
--- @query 1. Количество событий каждого типа (от самых частых)
--- TODO 4.1  Количество событий каждого типа, от самых частых к редким. Нужны столбцы type и total.
---           Подсказка: SELECT type, COUNT(*) AS total FROM events GROUP BY type ORDER BY total DESC;
---           Напишите запрос ниже этой строки (в одном запросе одна точка с запятой, в конце).
---           ✔ Проверка: php bin/analytics.php — под заголовком «1.» таблица; сумма столбца total равна числу событий: SELECT COUNT(*) FROM events;
+-- @query 1. Количество событий по типам
+SELECT type, COUNT(*) AS total
+FROM events
+GROUP BY type
+ORDER BY total DESC, type;
 
--- @query 2. Пять самых активных участников (сколько действий выполнил каждый)
--- TODO 4.2  Самые активные участники: имя, роль и число событий, от большего к меньшему, не больше пяти строк.
---           События без участника (user_id IS NULL: неудачный вход с неизвестным email, ошибка до входа) учитывать не нужно: подойдёт JOIN с таблицей users.
---           Подсказка:
---              SELECT u.name, u.role, COUNT(*) AS actions
---              FROM events e JOIN users u ON u.id = e.user_id
---              GROUP BY u.id, u.name, u.role ORDER BY actions DESC LIMIT 5;
---           ✔ Проверка: php bin/analytics.php — под заголовком «2.» до пяти строк (участников в базе трое), больше всех действий у Игоря.
+-- @query 2. Пять самых активных участников
+SELECT u.name, u.role, COUNT(*) AS actions
+FROM events e
+JOIN users u ON u.id = e.user_id
+GROUP BY u.id, u.name, u.role
+ORDER BY actions DESC, u.id
+LIMIT 5;
 
--- @query 3. Количество событий по дням за последние 14 дней
--- TODO 4.3  Динамика по дням за последние 14 дней: столбцы day (дата) и total (число событий), по возрастанию даты.
---           Дату из метки времени получают приведением типа: occurred_at::date. Период ограничьте условием WHERE occurred_at >= now() - interval '14 days'.
---           Подсказка: SELECT occurred_at::date AS day, COUNT(*) AS total FROM events WHERE ... GROUP BY day ORDER BY day;
---           ✔ Проверка: php bin/analytics.php — под заголовком «3.» до 15 строк; по выходным (суббота, воскресенье) событий заметно меньше.
+-- @query 3. Количество событий по дням за последние 14 суток
+SELECT occurred_at::date AS day, COUNT(*) AS total
+FROM events
+WHERE occurred_at >= NOW() - INTERVAL '14 days'
+GROUP BY day
+ORDER BY day;
 
--- @query 4. Распределение событий по категориям (число и доля в процентах)
--- TODO 4.4  Распределение по категориям (auth, data, system): столбцы category, total и percent (доля от всех событий, один знак после запятой).
---           Доля = 100.0 * COUNT(*) / общее число событий. Общее число внутри того же запроса даёт оконная функция SUM(COUNT(*)) OVER ()
---           (она складывает значения всех строк результата); ROUND(число, 1) округляет.
---           Подсказка: SELECT category, COUNT(*) AS total, ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS percent FROM events GROUP BY category ORDER BY total DESC;
---           ✔ Проверка: php bin/analytics.php — под заголовком «4.» три строки, сумма percent около 100.
+-- @query 4. Число событий и доля по категориям
+SELECT category, COUNT(*) AS total,
+       ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER (), 1) AS percent
+FROM events
+GROUP BY category
+ORDER BY total DESC, category;
 
--- @query 5. Свой запрос (задание 5.1): например, активность по часам суток
--- TODO 5.1  Свой запрос. Придумайте и напишите ещё один аналитический запрос к журналу, ответьте им на вопрос, который сформулируете сами.
---           Идеи: активность по часам суток (EXTRACT(HOUR FROM occurred_at)); сколько раз каждый участник менял статусы задач
---           (details->'changed' ? 'status'); на какой день пришлось больше всего ошибок; какие IP-адреса чаще всего ошибались при входе.
---           Напишите запрос ниже этой строки и опишите в отчёте, какой вопрос он решает и что показал.
---           ✔ Проверка: php bin/analytics.php — под заголовком «5.» таблица результата.
+-- @query 5. В какие часы суток выше всего активность?
+SELECT EXTRACT(HOUR FROM occurred_at)::integer AS hour, COUNT(*) AS total
+FROM events
+GROUP BY hour
+ORDER BY hour;
+
+-- @query 6. Адреса с пятью и более неудачными входами за календарный час
+SELECT date_trunc('hour', occurred_at) AS hour_start, host(ip) AS ip, COUNT(*) AS failures
+FROM events
+WHERE type = 'login_failed' AND ip IS NOT NULL
+GROUP BY hour_start, ip
+HAVING COUNT(*) >= 5
+ORDER BY failures DESC, hour_start, ip;
