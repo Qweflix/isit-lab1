@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 namespace App\Controllers\Api;
-use App\Core\Auth;
+use App\Core\{Auth, Cache, Database, Events};
 use App\Models\PgRepository;
 abstract class ResourceApiController
 {
@@ -57,19 +57,36 @@ abstract class ResourceApiController
         $data = array_replace($defaults, json_input());
         $this->validate($data);
         $row = $this->repo()->add($data);
+        $this->logChange('created', $row);
         header('Location: /api/' . $this->resource . '/' . $row['id']);
         json_response($row,201);
     }
     public function update(string $id): void
     {
         $this->writePermission();
-        $old = $this->find($id);
-        $data = array_replace($old, json_input());
-        // ID из запроса не должен менять адресуемую запись.
-        $data['id'] = $old['id'];
-        $this->validate($data);
-        $row = $this->repo()->update($old['id'], $data);
-        if (!$row) json_error('Запись не найдена',404);
+        $id = record_id($id);
+        $repo = $this->repo();
+        $pdo = Database::connection();
+        $pdo->beginTransaction();
+        try {
+            $old = $repo->findForUpdate($id);
+            if (!$old) {
+                $pdo->rollBack();
+                json_error('Запись не найдена', 404);
+            }
+            $data = array_replace($old, json_input());
+            $this->validate($data);
+            $row = $repo->update($id, $data);
+            $pdo->commit();
+        } catch (\Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
+        if (!$row) json_error('Запись не найдена', 404);
+        Cache::invalidate($this->resource);
+        $this->logChange('updated', $row, $old);
         $this->afterUpdate($old, $row);
         json_response($row);
     }
@@ -79,9 +96,43 @@ abstract class ResourceApiController
     public function destroy(string $id): void
     {
         Auth::requireRole('manager');
-        if (!$this->repo()->delete(record_id($id))) json_error('Запись не найдена',404);
+        $row = $this->repo()->delete(record_id($id));
+        if (!$row) json_error('Запись не найдена', 404);
+        $this->logChange('deleted', $row);
         no_content();
     }
+    private function logChange(string $action, array $row, ?array $old = null): void
+    {
+        $entity = match ($this->resource) {
+            'tickets' => 'ticket',
+            'categories' => 'category',
+            default => null,
+        };
+        if ($entity === null) {
+            return;
+        }
+        $details = ['title' => $row['title']];
+        if ($entity === 'ticket') {
+            $details['category_id'] = $row['category_id'];
+        }
+        if ($old !== null) {
+            $details['changed'] = array_values(array_filter(
+                array_keys($row), static fn(string $field): bool => $row[$field] !== $old[$field]
+            ));
+            if ($entity === 'ticket' && $old['status'] !== $row['status']) {
+                $details['status'] = [$old['status'], $row['status']];
+            }
+        }
+        $description = match ($action) {
+            'created' => $entity === 'ticket' ? 'Создана заявка' : 'Создана категория',
+            'updated' => $entity === 'ticket' ? 'Изменена заявка' : 'Изменена категория',
+            'deleted' => $entity === 'ticket' ? 'Удалена заявка' : 'Удалена категория',
+        };
+        Events::log($entity . '_' . $action, $description . ' №' . $row['id'], [
+            'entity_type' => $entity, 'entity_id' => $row['id'], 'details' => $details,
+        ]);
+    }
+
     private function writePermission(): void
     {
         if ($this->resource !== 'tickets') Auth::requireRole('manager');

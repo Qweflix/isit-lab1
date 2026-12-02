@@ -3,6 +3,13 @@ declare(strict_types=1);
 namespace App\Core;
 final class Auth
 {
+    private static ?array $identifiedUser = null;
+
+    public static function identifiedUser(): ?array
+    {
+        return self::$identifiedUser;
+    }
+
     public static function token(): string
     {
         $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
@@ -14,6 +21,9 @@ final class Auth
     }
     public static function user(): array
     {
+        if (self::$identifiedUser !== null) {
+            return self::$identifiedUser;
+        }
         $hash = hash('sha256', self::token());
         $s = Database::connection()->prepare('SELECT u.id, u.name, u.email, u.role FROM users u JOIN auth_tokens t ON t.user_id=u.id WHERE t.token_hash=:hash AND t.expires_at>CURRENT_TIMESTAMP');
         $s->execute(['hash' => $hash]);
@@ -22,7 +32,7 @@ final class Auth
             header('WWW-Authenticate: Bearer');
             json_error('Сессия истекла. Войдите снова.', 401);
         }
-        return $user;
+        return self::$identifiedUser = $user;
     }
     public static function requireRole(string $role): void
     {

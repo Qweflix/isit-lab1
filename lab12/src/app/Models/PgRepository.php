@@ -39,6 +39,12 @@ class PgRepository
         $s = Database::connection()->prepare('SELECT * FROM ' . $this->table . ' WHERE id=:id');
         $s->execute(['id' => $id]); return $s->fetch() ?: null;
     }
+    public function findForUpdate(int $id): ?array
+    {
+        $statement = Database::connection()->prepare("SELECT * FROM $this->table WHERE id = :id FOR UPDATE");
+        $statement->execute(['id' => $id]);
+        return $statement->fetch() ?: null;
+    }
     public function add(array $data): array
     {
         $data = array_intersect_key($data, array_flip($this->fields));
@@ -54,13 +60,12 @@ class PgRepository
         $set = implode(',', array_map(fn($key) => "$key=:$key", array_keys($data)));
         $s = Database::connection()->prepare('UPDATE ' . $this->table . " SET $set WHERE id=:id RETURNING *");
         $s->execute($data + ['id' => $id]); $row = $s->fetch() ?: null;
-        if ($row) \App\Core\Cache::invalidate($this->table);
         return $row;
     }
-    public function delete(int $id): bool
+    public function delete(int $id): ?array
     {
-        $s = Database::connection()->prepare('DELETE FROM ' . $this->table . ' WHERE id=:id');
-        $s->execute(['id' => $id]); $deleted = $s->rowCount() > 0;
+        $s = Database::connection()->prepare('DELETE FROM ' . $this->table . ' WHERE id=:id RETURNING *');
+        $s->execute(['id' => $id]); $deleted = $s->fetch() ?: null;
         if ($deleted) \App\Core\Cache::invalidate($this->table);
         return $deleted;
     }

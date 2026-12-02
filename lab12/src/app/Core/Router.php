@@ -5,6 +5,12 @@ namespace App\Core;
 final class Router
 {
     private array $routes = [];
+    private ?string $matchedPath = null;
+
+    public function matchedPath(): ?string
+    {
+        return $this->matchedPath;
+    }
 
     public function add(string $method, string $path, array $handler): void
     {
@@ -64,6 +70,8 @@ final class Router
                 continue;
             }
             array_shift($matches);
+            $numeric = !array_filter($matches, static fn(string $value): bool => !preg_match('/^[0-9]{1,10}$/D', $value));
+            $this->matchedPath = $numeric ? $path : $route['path'];
             $parameters = array_combine($names, array_map('rawurldecode', $matches));
             [$class, $action] = $route['handler'];
             (new $class())->$action(...$parameters);
