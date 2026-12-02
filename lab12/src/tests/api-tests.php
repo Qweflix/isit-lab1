@@ -147,6 +147,246 @@ expect('Отозванный токен','GET','/api/tickets',401,null,$operator
 $again=expect('Повторный вход','POST','/api/auth/login',200,['email'=>'operator@example.test','password'=>$password]);
 expect('Выход после повторного входа','POST','/api/auth/logout',204,null,$again['data']['token']);
 expect('Выход руководителя','POST','/api/auth/logout',204,null,$manager);
+
+echo "\nЛР11. Очередь и CSV-отчёт\n";
+use App\Core\{Database, Events, Queue};
+
+function responseHeader(array $response, string $name): ?string
+{
+    foreach ($response['headers'] as $line) {
+        if (stripos($line, $name . ':') === 0) {
+            return trim(substr($line, strlen($name) + 1));
+        }
+    }
+    return null;
+}
+
+function runCli(string $script, array $arguments = []): array
+{
+    $parts = [PHP_BINARY, BASE_PATH . '/bin/' . $script . '.php', ...$arguments];
+    exec(implode(' ', array_map('escapeshellarg', $parts)) . ' 2>&1', $lines, $code);
+    return [$code, implode("\n", $lines)];
+}
+
+$pdo = Database::connection();
+$queue = new Queue();
+$queue->clear();
+[$queueCode, $queueOutput] = runCli('queue-check');
+check('Очередь поддерживает push, BLMOVE и ack', $queueCode === 0 && str_contains($queueOutput, 'Очередь работает'));
+
+$operatorLogin = expect('Вход оператора для ЛР12', 'POST', '/api/auth/login', 200, ['email' => 'operator@example.test', 'password' => $password]);
+$managerLogin = expect('Вход руководителя для ЛР12', 'POST', '/api/auth/login', 200, ['email' => 'manager@example.test', 'password' => $password]);
+$operator = $operatorLogin['data']['token'];
+$operatorId = $operatorLogin['data']['user']['id'];
+$manager = $managerLogin['data']['token'];
+$managerId = $managerLogin['data']['user']['id'];
+
+$ticket = expect('Создание заявки', 'POST', '/api/tickets', 201, $data, $operator);
+$ticketId = $ticket['data']['id'];
+$updated = expect('Смена статуса и приоритета', 'PATCH', "/api/tickets/$ticketId", 200, ['status' => 'done', 'priority' => 'high'], $operator);
+$job = responseHeader($updated, 'X-Job-Id');
+check('Задание уведомления ждёт воркера', $job !== null && $queue->stats()['waiting'] === 1);
+$nameOnly = expect('Изменение только темы заявки', 'PATCH', "/api/tickets/$ticketId", 200, ['title' => 'Итоговая тема'], $operator);
+check('Правка темы не порождает уведомление', responseHeader($nameOnly, 'X-Job-Id') === null && $queue->stats()['waiting'] === 1);
+
+$report = expect('Заказ фонового отчёта', 'POST', '/api/reports', 202, (object) [], $manager);
+$reportId = $report['data']['id'];
+expect('Чужой отчёт закрыт для оператора', 'GET', "/api/reports/$reportId", 403, null, $operator);
+expect('Отчёт ещё не готов', 'GET', "/api/reports/$reportId/download", 409, null, $manager);
+[$workerCode, $workerOutput] = runCli('worker', ['--drain']);
+check('Воркер выполнил уведомление и отчёт', $workerCode === 0 && str_contains($workerOutput, (string) $job)
+    && str_contains($workerOutput, '(report)') && array_sum($queue->stats()) === 0);
+$notifications = expect('Чтение уведомлений руководителем', 'GET', '/api/notifications', 200, null, $manager);
+check('Уведомление связано с заявкой и заданием', count(array_filter(
+    $notifications['data'], static fn(array $row): bool => $row['job_id'] === $job && $row['ticket_id'] === $ticketId
+)) === 1);
+$done = expect('Готовность отчёта', 'GET', "/api/reports/$reportId", 200, null, $manager);
+check('Воркер обновил статус и путь скачивания', $done['data']['status'] === 'done'
+    && $done['data']['download_url'] === "/api/reports/$reportId/download");
+$csv = expect('Скачивание CSV', 'GET', "/api/reports/$reportId/download", 200, null, $manager);
+check('В CSV есть BOM и кириллица', str_starts_with($csv['body'], "\xEF\xBB\xBF") && str_contains($csv['body'], 'Категория'));
+
+echo "\nЛР12. Запись событий\n";
+function eventFor(array $response, string $type): array
+{
+    $id = responseHeader($response, 'X-Request-Id');
+    $query = Database::connection()->prepare('SELECT * FROM events WHERE request_id = ? AND type = ?');
+    $query->execute([$id, $type]);
+    $rows = $query->fetchAll();
+    if (count($rows) !== 1) {
+        return [];
+    }
+    $event = $rows[0];
+    $event['details'] = json_decode($event['details'], true, 512, JSON_THROW_ON_ERROR);
+    return $event;
+}
+
+$event = eventFor($managerLogin, 'login');
+check('Вход записан с request_id, пользователем и ролью', ($event['user_id'] ?? null) === $managerId
+    && $event['category'] === 'auth' && $event['entity_id'] === $managerId
+    && $event['details'] === ['role' => 'manager', 'email' => 'manager@example.test']
+    && preg_match('/^[a-f0-9]{16}$/D', $event['request_id']) === 1);
+$serialized = json_encode($event, JSON_THROW_ON_ERROR);
+check('В событии входа отсутствуют пароль и токен', !str_contains($serialized, $password)
+    && !str_contains($serialized, $manager) && !str_contains($serialized, 'password_hash'));
+
+$secret = 'event-test-private-sentinel';
+$failedLogins = [
+    ['operator@example.test', 'wrong_password', $operatorId],
+    ['unknown@example.test', 'unknown_email', null],
+];
+foreach ($failedLogins as [$email, $reason, $userId]) {
+    $response = expect('Неудачный вход: ' . $reason, 'POST', '/api/auth/login', 401, ['email' => $email, 'password' => $secret]);
+    $event = eventFor($response, 'login_failed');
+    check('Подробности неудачного входа: ' . $reason, $event !== [] && $event['user_id'] === $userId
+        && $event['category'] === 'auth' && $event['details']['reason'] === $reason
+        && $event['details']['email'] === $email && !str_contains(json_encode($event), $secret));
+}
+
+$event = eventFor($ticket, 'ticket_created');
+check('Создание содержит автора, объект, тему и категорию', ($event['user_id'] ?? null) === $operatorId
+    && $event['entity_type'] === 'ticket' && $event['entity_id'] === $ticketId
+    && $event['details']['title'] === $data['title'] && $event['details']['category_id'] === 1);
+$event = eventFor($updated, 'ticket_updated');
+check('Обновление содержит фактические изменённые поля и переход статуса', ($event['entity_id'] ?? null) === $ticketId
+    && $event['details']['changed'] === ['status', 'priority'] && $event['details']['status'] === ['new', 'done']);
+$event = eventFor($nameOnly, 'ticket_updated');
+check('Свой тест: при правке темы в changed только title', ($event['details']['changed'] ?? []) === ['title']
+    && !isset($event['details']['status']));
+$deleted = expect('Удаление заявки', 'DELETE', "/api/tickets/$ticketId", 204, null, $manager);
+$event = eventFor($deleted, 'ticket_deleted');
+check('Удаление сохраняет название удалённой заявки', ($event['entity_id'] ?? null) === $ticketId
+    && $event['details']['title'] === 'Итоговая тема');
+$missing = expect('Повторное удаление несуществующей заявки', 'DELETE', "/api/tickets/$ticketId", 404, null, $manager);
+check('HTTP 404 не создаёт ticket_deleted', eventFor($missing, 'ticket_deleted') === []);
+
+$category = expect('Создание категории', 'POST', '/api/categories', 201, ['title' => 'Категория журнала', 'owner_id' => 1], $manager);
+$categoryId = $category['data']['id'];
+$changedCategory = expect('Правка категории', 'PATCH', "/api/categories/$categoryId", 200, ['description' => 'Проверка'], $manager);
+$removedCategory = expect('Удаление категории', 'DELETE', "/api/categories/$categoryId", 204, null, $manager);
+foreach (['created' => $category, 'updated' => $changedCategory, 'deleted' => $removedCategory] as $action => $response) {
+    $event = eventFor($response, 'category_' . $action);
+    check("Событие категории: $action", ($event['entity_id'] ?? null) === $categoryId
+        && $event['user_id'] === $managerId && $event['details']['title'] === 'Категория журнала'
+        && ($action !== 'updated' || $event['details']['changed'] === ['description']));
+}
+$invalid = expect('Некорректная заявка', 'POST', '/api/tickets', 422, (object) [], $manager);
+check('HTTP 422 не создаёт ticket_created или server_error', eventFor($invalid, 'ticket_created') === []
+    && eventFor($invalid, 'server_error') === []);
+
+if (config('debug')) {
+    $failure = expect('Учебное исключение', 'GET', '/api/debug/error?private=' . $secret, 500, null, $manager);
+    $event = eventFor($failure, 'server_error');
+    check('Исключение содержит автора, путь без query, класс, файл и строку', ($event['category'] ?? null) === 'system'
+        && $event['user_id'] === $managerId && $event['details']['path'] === '/api/debug/error'
+        && $event['details']['method'] === 'GET' && $event['details']['code'] === 500
+        && $event['details']['class'] === RuntimeException::class && $event['details']['line'] > 0
+        && $event['details']['file'] === 'app/Controllers/Api/DebugController.php'
+        && !str_contains(json_encode($event), $secret));
+} else {
+    expect('Учебный маршрут отключён без APP_DEBUG', 'GET', '/api/debug/error', 404, null, $manager);
+}
+
+$checkClean = Events::clean([
+    'Authorization' => $secret, 'session_id' => $secret,
+    'nested' => ['ToKeN' => $secret, (object) ['passwordHash' => $secret, 'priority' => 'medium']],
+]);
+check('Секретные ключи удалены из массивов и объектов', json_encode($checkClean) === '{"nested":[{"priority":"medium"}]}');
+[$checkCode, $checkOutput] = runCli('events-check');
+check('Скрипт events-check подтверждает реальную запись без секретов', $checkCode === 0 && str_contains($checkOutput, 'Журнал работает.'));
+
+$logout = expect('Выход оператора', 'POST', '/api/auth/logout', 204, null, $operator);
+check('При выходе сохранён автор', (eventFor($logout, 'logout')['user_id'] ?? null) === $operatorId);
+$operator = expect('Вход для проверки отказа журнала', 'POST', '/api/auth/login', 200,
+    ['email' => 'operator@example.test', 'password' => $password])['data']['token'];
+// Ограничение запрещает новые logout даже при существующих строках: так проверяем отказ INSERT в ходе транзакции.
+$pdo->exec("ALTER TABLE events ADD CONSTRAINT test_event_write CHECK (type <> 'logout') NOT VALID");
+try {
+    $failedAudit = expect('Выход сохраняет 204 при отказе INSERT в журнал', 'POST', '/api/auth/logout', 204, null, $operator);
+    check('Откат записи события сохранил отзыв токена', eventFor($failedAudit, 'logout') === []
+        && callApi('GET', '/api/auth/me', null, $operator)['status'] === 401);
+} finally {
+    $pdo->exec('ALTER TABLE events DROP CONSTRAINT test_event_write');
+}
+
+echo "\nЛР12. Чтение и аналитика\n";
+expect('Журнал без авторизации', 'GET', '/api/events', 401);
+$operator = expect('Вход оператора для проверки доступа', 'POST', '/api/auth/login', 200,
+    ['email' => 'operator@example.test', 'password' => $password])['data']['token'];
+expect('Журнал закрыт оператору', 'GET', '/api/events', 403, null, $operator);
+$history = expect('Руководитель читает журнал', 'GET', '/api/events?limit=10', 200, null, $manager);
+$totalEvents = (int) $pdo->query('SELECT COUNT(*) FROM events')->fetchColumn();
+check('Лимит и X-Total-Count', count($history['data']) === 10
+    && responseHeader($history, 'X-Total-Count') === (string) $totalEvents);
+$second = callApi('GET', '/api/events?limit=5&offset=5', null, $manager);
+check('Вторая страница совпадает со строками 6–10', $second['data'] === array_slice($history['data'], 5, 5));
+$empty = callApi('GET', '/api/events?offset=2147483648', null, $manager);
+check('Пустая страница сохраняет общий счётчик', $empty['status'] === 200 && $empty['data'] === []
+    && responseHeader($empty, 'X-Total-Count') === (string) $totalEvents);
+$trimmed = callApi('GET', '/api/events?limit=100000', null, $manager);
+check('Большой положительный лимит ограничен 500', $trimmed['status'] === 200 && count($trimmed['data']) === min(500, $totalEvents));
+$asc = callApi('GET', '/api/events?sort=time', null, $manager);
+$actualOrder = array_map(static fn(array $row): array => [$row['occurred_at'], $row['id']], $asc['data']);
+$expectedOrder = $actualOrder;
+sort($expectedOrder);
+check('Сортировка от старых событий с устойчивым порядком по id', $actualOrder === $expectedOrder);
+
+$today = $pdo->query('SELECT CURRENT_DATE::text')->fetchColumn();
+$f = callApi('GET', "/api/events?type=login&user_id=$managerId&from=$today&to=$today", null, $manager);
+$sql = $pdo->prepare("SELECT COUNT(*) FROM events WHERE type = 'login' AND user_id = ? AND occurred_at::date = CURRENT_DATE");
+$sql->execute([$managerId]);
+check('Сочетаются тип, участник и обе включительные даты', $f['status'] === 200 && $f['data'] !== []
+    && responseHeader($f, 'X-Total-Count') === (string) $sql->fetchColumn()
+    && array_unique(array_column($f['data'], 'type')) === ['login']
+    && array_unique(array_column($f['data'], 'user_id')) === [$managerId]);
+check('Свой тест: руководитель находит свой вход по X-Request-Id и получает имя', in_array(
+    responseHeader($managerLogin, 'X-Request-Id'), array_column($f['data'], 'request_id'), true
+) && $f['data'][0]['user_name'] === $managerLogin['data']['user']['name']);
+$unknown = callApi('GET', '/api/events?type=login_failed&limit=500', null, $manager);
+check('LEFT JOIN возвращает события с неизвестным автором', count(array_filter($unknown['data'],
+    static fn(array $row): bool => $row['user_id'] === null && $row['user_name'] === null
+)) > 0);
+foreach ([
+    'type=wrong' => 'type', 'type%5B%5D=login' => 'type', 'sort=id' => 'sort', 'user_id=2147483648' => 'user_id',
+    'from=2026-02-30' => 'from', 'from=2026-01-03&to=2026-01-01' => 'to', 'limit=0' => 'limit', 'offset=-1' => 'offset',
+] as $case => $field) {
+    $r = callApi('GET', '/api/events?' . $case, null, $manager);
+    check("HTTP 422 и описание поля $field ($case)", $r['status'] === 422 && isset($r['data']['errors'][$field]));
+}
+
+$fixture = bin2hex(random_bytes(8));
+$insert = $pdo->prepare("INSERT INTO events (occurred_at, type, category, description, ip, request_id)
+    VALUES (CURRENT_DATE - INTERVAL '2 days' + CAST(? AS interval), 'login_failed', 'auth', 'Контроль аналитики', ?, ?)");
+try {
+    for ($i = 0; $i < 9; $i++) {
+        $insert->execute(['10 hours 59 minutes', $i < 5 ? '198.51.100.27' : '198.51.100.28', $fixture]);
+    }
+    $sameDay = $pdo->query("SELECT (CURRENT_DATE - 2)::text")->fetchColumn();
+    $dayRows = callApi('GET', "/api/events?type=login_failed&from=$sameDay&to=$sameDay&limit=500", null, $manager);
+    check('События позднего часа входят в верхнюю границу фильтра', count(array_filter($dayRows['data'],
+        static fn(array $row): bool => $row['request_id'] === $fixture
+    )) === 9);
+
+    [$analyticsCode, $analyticsOutput] = runCli('analytics', ['--json']);
+    $analytics = json_decode($analyticsOutput, true) ?? [];
+    check('analytics.php выполняет все семь запросов', $analyticsCode === 0 && count($analytics) === 7);
+    $queries = array_values($analytics);
+    $total = (int) $pdo->query('SELECT COUNT(*) FROM events')->fetchColumn();
+    $byDay = (int) $pdo->query("SELECT COUNT(*) FROM events WHERE occurred_at >= NOW() - INTERVAL '14 days'")->fetchColumn();
+    check('Суммы по типам, категориям, дням и часам совпадают с таблицей',
+        array_sum(array_column($queries[1] ?? [], 'total')) === $total
+        && array_sum(array_column($queries[3] ?? [], 'total')) === $byDay
+        && array_sum(array_column($queries[4] ?? [], 'total')) === $total
+        && array_sum(array_column($queries[5] ?? [], 'total')) === $total);
+    check('Доли категорий округлены и дают около 100%', abs(array_sum(array_column($queries[4] ?? [], 'percent')) - 100) < 0.2);
+    $bursts = array_column($queries[6] ?? [], 'failures', 'ip');
+    check('Свой тест: порог срабатывает на пяти попытках, четыре остаются ниже порога',
+        ($bursts['198.51.100.27'] ?? null) === 5 && !isset($bursts['198.51.100.28']));
+} finally {
+    $pdo->prepare('DELETE FROM events WHERE request_id = ?')->execute([$fixture]);
+}
+expect('Завершение сессии оператора', 'POST', '/api/auth/logout', 204, null, $operator);
+expect('Завершение сессии руководителя', 'POST', '/api/auth/logout', 204, null, $manager);
 echo 'TOTAL '.count($results).'; FAILED '.$failed."\n";
 if(getenv('TEST_REPORT'))file_put_contents(getenv('TEST_REPORT'),json_encode($results,JSON_PRETTY_PRINT|JSON_UNESCAPED_UNICODE));
 exit($failed?1:0);

@@ -13,7 +13,7 @@ final class NotificationJob
         $ticket->execute([(int) $payload['ticket_id']]);
         $title = $ticket->fetchColumn();
         if ($title === false) {
-            throw new \RuntimeException('Заявка не найдена');
+            return; // К моменту обработки заявку могли удалить.
         }
         $body = 'Статус заявки «' . $title . '» изменён на ' . $payload['status'];
         $query = $pdo->prepare('INSERT INTO notifications (job_id, staff_id, ticket_id, body)
