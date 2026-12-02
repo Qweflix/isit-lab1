@@ -39,8 +39,6 @@ if (!$rows) {
     exit(0);
 }
 foreach ($rows as $r) {
-    printf("#%-6d %s  %-15s %-14s %s\n", $r['id'], substr($r['occurred_at'], 0, 19), $r['type'], $r['who'], $r['description']);
-    if ($r['details'] !== '{}') {
-        echo '        details: ' . $r['details'] . '   запрос: ' . ($r['request_id'] ?? '—') . "\n";
-    }
+    printf("#%-6d %s  %-16s %-14s %s\n", $r['id'], $r['occurred_at'], $r['type'], $r['who'], $r['description']);
+    echo '        details: ' . $r['details'] . '   запрос: ' . ($r['request_id'] ?? '—') . "\n";
 }
