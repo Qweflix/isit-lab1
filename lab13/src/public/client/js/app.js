@@ -30,6 +30,7 @@ function loginScreen(text = '') {
   $('login-panel').hidden = false;
   $('login-error').textContent = text;
   $('ticket-tbody').replaceChildren();
+  clearSearch();
   $('password').value = '';
   resetForm();
 }
@@ -62,6 +63,7 @@ async function enter() {
   user = await request('/auth/me');
   [categories, staff] = await Promise.all([request('/categories'), request('/staff')]);
   fillSelect('category_id', categories, 'title');
+  fillSelect('full-search-category', categories, 'title', 'Все');
   fillSelect('assignee_id', staff, 'name', 'Не назначен');
   $('identity').textContent =
     `${user.name} — ${user.role === 'manager' ? 'Руководитель' : 'Оператор'}`;
@@ -228,4 +230,98 @@ $('search').addEventListener('input', () => {
   clearTimeout(debounce);
   debounce = setTimeout(load, 250);
 });
+const searchLimit = 10;
+let searchRequest = null;
+let searchParams;
+let searchOffset = 0;
+
+function showSearchMessage(text) {
+  $('full-search-message').textContent = text;
+  $('full-search-message').hidden = !text;
+}
+
+function clearSearch() {
+  searchRequest?.abort();
+  searchRequest = null;
+  $('full-search-form').reset();
+  $('full-search-results').replaceChildren();
+  $('full-search-pages').hidden = true;
+  showSearchMessage('');
+}
+
+function showHighlight(element, fragment, text) {
+  if (!fragment) {
+    element.textContent = text;
+    return;
+  }
+  // Добавляем текст и заново создаём только теги подсветки.
+  const template = document.createElement('template');
+  template.innerHTML = fragment;
+  for (const node of template.content.childNodes) {
+    if (node.nodeName === 'MARK') {
+      const mark = document.createElement('mark');
+      mark.textContent = node.textContent;
+      element.append(mark);
+    } else {
+      element.append(node.textContent);
+    }
+  }
+}
+
+function renderSearch(results) {
+  const items = results.map((item) => {
+    const row = document.createElement('li');
+    const title = document.createElement('strong');
+    const description = document.createElement('p');
+    const category = document.createElement('span');
+    const details = document.createElement('small');
+    showHighlight(title, item.highlight.title, item.title);
+    showHighlight(description, item.highlight.description, item.description);
+    showHighlight(category, item.highlight.category_title, item.category_title);
+    details.append(category, ` · ${statuses[item.status]} · ${priorities[item.priority]}`);
+    row.append(`№${item.id} `, title, details, description);
+    return row;
+  });
+  $('full-search-results').replaceChildren(...items);
+}
+
+async function searchPage(offset) {
+  searchRequest?.abort();
+  const controller = new AbortController();
+  searchRequest = controller;
+  const query = new URLSearchParams(searchParams);
+  query.set('offset', offset);
+  $('full-search-results').replaceChildren();
+  $('full-search-pages').hidden = true;
+  showSearchMessage('Поиск…');
+  try {
+    const data = await request(`/search?${query}`, { signal: controller.signal });
+    if (searchRequest !== controller) return;
+    searchOffset = offset;
+    renderSearch(data.results);
+    const summary = data.message || `Найдено: ${data.total}. Время: ${data.took_ms} мс.`;
+    const engine = data.engine === 'postgres' ? ' Упрощённый поиск PostgreSQL по теме заявки.' : '';
+    showSearchMessage(summary + engine);
+    const next = offset + searchLimit < Math.min(data.total, 10000);
+    $('full-search-prev').disabled = offset === 0;
+    $('full-search-next').disabled = !next;
+    $('full-search-pages').hidden = offset === 0 && !next;
+  } catch (error) {
+    if (error.name !== 'AbortError' && searchRequest === controller) showSearchMessage(error.message);
+  }
+}
+
+$('full-search-form').addEventListener('submit', (event) => {
+  event.preventDefault();
+  searchParams = new URLSearchParams({ q: $('full-search-query').value.trim(), limit: searchLimit });
+  for (const [field, id] of Object.entries({
+    status: 'full-search-status', category_id: 'full-search-category', priority: 'full-search-priority',
+  })) {
+    if ($(id).value) searchParams.set(field, $(id).value);
+  }
+  searchPage(0);
+});
+$('full-search-prev').addEventListener('click', () => searchPage(searchOffset - searchLimit));
+$('full-search-next').addEventListener('click', () => searchPage(searchOffset + searchLimit));
+
 if (localStorage.getItem('authToken')) enter().catch((e) => loginScreen(e.message));

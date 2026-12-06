@@ -3,14 +3,14 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Учёт заявок — ЛР10</title>
+    <title>Учёт заявок — ЛР13</title>
     <link rel="stylesheet" href="css/styles.css" />
   </head>
   <body>
     <main class="container">
       <header>
         <h1>Система учёта заявок пользователей</h1>
-        <p class="subtitle">Лабораторная работа №10. Интеграция компонентов</p>
+        <p class="subtitle">Лабораторная работа №13. Реализация полнотекстового поиска</p>
       </header>
       <section id="login-panel" class="card">
         <h2>Вход в систему</h2>
@@ -31,6 +31,45 @@
         <div class="card controls">
           <span id="identity"></span><button id="logout" class="btn btn-action">Выйти</button>
         </div>
+        <section class="card" id="full-search-panel">
+          <h2>Поиск по заявкам</h2>
+          <form id="full-search-form" class="controls">
+            <div class="control-group search-box">
+              <label for="full-search-query">Тема, описание или категория</label>
+              <input id="full-search-query" type="text" maxlength="500" required placeholder="Например, принтер" />
+            </div>
+            <div class="control-group">
+              <label for="full-search-status">Статус</label>
+              <select id="full-search-status">
+                <option value="">Все</option>
+                <option value="new">Новая</option>
+                <option value="in_progress">В работе</option>
+                <option value="done">Решена</option>
+              </select>
+            </div>
+            <div class="control-group">
+              <label for="full-search-category">Категория</label>
+              <select id="full-search-category"></select>
+            </div>
+            <div class="control-group">
+              <label for="full-search-priority">Приоритет</label>
+              <select id="full-search-priority">
+                <option value="">Все</option>
+                <option value="low">Низкий</option>
+                <option value="medium">Средний</option>
+                <option value="high">Высокий</option>
+                <option value="critical">Критический</option>
+              </select>
+            </div>
+            <button type="submit" class="btn btn-primary">Найти</button>
+          </form>
+          <p id="full-search-message" role="status" hidden></p>
+          <ol id="full-search-results"></ol>
+          <div class="controls" id="full-search-pages" hidden>
+            <button type="button" class="btn btn-action" id="full-search-prev">Назад</button>
+            <button type="button" class="btn btn-action" id="full-search-next">Дальше</button>
+          </div>
+        </section>
         <section class="card">
           <h2 id="form-heading">Новая заявка</h2>
           <form id="ticket-form" novalidate>

@@ -219,3 +219,22 @@ small {
   background: #c6f6d5;
   color: #22543d;
 }
+
+#full-search-message {
+  margin-top: 12px;
+}
+#full-search-results {
+  list-style: none;
+  padding: 0;
+}
+#full-search-results li {
+  border-top: 1px solid #e2e8f0;
+  padding: 12px 0;
+}
+#full-search-results p {
+  margin-top: 4px;
+}
+#full-search-results mark {
+  background: #fef08a;
+  color: inherit;
+}
