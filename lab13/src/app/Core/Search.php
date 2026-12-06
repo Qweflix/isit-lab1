@@ -5,7 +5,6 @@ namespace App\Core;
 
 final class Search
 {
-
     public static function alias(): string
     {
         return config('search')['index'];
@@ -25,7 +24,7 @@ final class Search
             CURLOPT_CUSTOMREQUEST  => $method,
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_NOPROXY        => "*",
+            CURLOPT_NOPROXY        => '*',
             CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'],
             CURLOPT_TIMEOUT        => $c['timeout'],
         ]);
@@ -119,6 +118,7 @@ final class Search
         }
     }
 
+    // Воркер и переиндексация последовательно обновляют поисковую копию.
     public static function withIndexLock(callable $action): mixed
     {
         $pdo = Database::connection();
@@ -133,6 +133,7 @@ final class Search
     public static function reindexAll(int $batchSize = 500): array
     {
         return self::withIndexLock(function () use ($batchSize): array {
+            $batchSize = max(1, $batchSize);
             $started = microtime(true);
             $alias = self::alias();
             $new = $alias . '_v' . (int) (microtime(true) * 1000);
@@ -143,7 +144,7 @@ final class Search
             try {
                 self::expectOk(self::request('PUT', '/' . $new . '/_settings', ['refresh_interval' => '-1']));
                 $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.id > :last ORDER BY t.id LIMIT :size');
-                $stmt->bindValue('size', max(1, $batchSize), \PDO::PARAM_INT);
+                $stmt->bindValue('size', $batchSize, \PDO::PARAM_INT);
                 do {
                     $stmt->bindValue('last', $lastId, \PDO::PARAM_INT);
                     $stmt->execute();
@@ -153,7 +154,7 @@ final class Search
                         $lastId = (int) end($rows)['id'];
                         $count += count($rows);
                     }
-                } while (count($rows) === max(1, $batchSize));
+                } while (count($rows) === $batchSize);
                 self::expectOk(self::request('PUT', '/' . $new . '/_settings', ['refresh_interval' => '1s']));
                 self::expectOk(self::request('POST', '/' . $new . '/_refresh'));
 
@@ -309,24 +310,33 @@ final class Search
             }
         }
         $where = ' WHERE ' . implode(' AND ', $where);
-        $pdo = Database::connection();
-        $count = $pdo->prepare('SELECT count(*) FROM tickets t' . $where);
-        $count->execute($params);
-        $rows = $pdo->prepare(self::SELECT . $where . ' ORDER BY t.id LIMIT :limit OFFSET :offset');
+        // Счётчик и строки читаются из одного снимка, включая пустую страницу.
+        $sql = 'WITH matched AS NOT MATERIALIZED (' . self::SELECT . $where . ')
+                SELECT matching.total, page.*
+                FROM (SELECT count(*) AS total FROM matched) matching
+                LEFT JOIN LATERAL (
+                    SELECT * FROM matched ORDER BY id LIMIT :limit OFFSET :offset
+                ) page ON true
+                ORDER BY page.id';
+        $stmt = Database::connection()->prepare($sql);
         foreach ($params as $key => $value) {
-            $rows->bindValue($key, $value);
+            $stmt->bindValue($key, $value);
         }
-        $rows->bindValue('limit', $limit, \PDO::PARAM_INT);
-        $rows->bindValue('offset', $offset, \PDO::PARAM_INT);
-        $rows->execute();
+        $stmt->bindValue('limit', $limit, \PDO::PARAM_INT);
+        $stmt->bindValue('offset', $offset, \PDO::PARAM_INT);
+        $stmt->execute();
 
+        $rows = $stmt->fetchAll();
+        $results = [];
+        foreach ($rows as $row) {
+            if ($row['id'] !== null) {
+                $results[] = self::formatHit(['_source' => self::document($row)]);
+            }
+        }
         return [
-            'total' => (int) $count->fetchColumn(),
+            'total' => (int) $rows[0]['total'],
             'took' => (int) round((hrtime(true) - $started) / 1e6),
-            'results' => array_map(
-                static fn(array $row): array => self::formatHit(['_source' => self::document($row)]),
-                $rows->fetchAll()
-            ),
+            'results' => $results,
         ];
     }
 

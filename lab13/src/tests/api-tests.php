@@ -391,6 +391,123 @@ try {
 } finally {
     $pdo->prepare('DELETE FROM events WHERE request_id = ?')->execute([$fixture]);
 }
+echo "\nЛР13. Подключение и индекс\n";
+use App\Core\Search;
+
+[$code, $output] = runCli('search-check');
+check('Связь с OpenSearch 2.17.1', $code === 0 && str_contains($output, '2.17.1'));
+[$code, $output] = runCli('reindex');
+check('Полная переиндексация шести заявок', $code === 0 && str_contains($output, 'заявок: 6'));
+$alias = Search::alias();
+$mapping = Search::request('GET', "/$alias/_mapping")['json'];
+$fields = reset($mapping)['mappings']['properties'];
+check('Один индекс и анализатор russian в трёх полях', count($mapping) === 1
+    && $fields['title']['analyzer'] === 'russian' && $fields['description']['analyzer'] === 'russian'
+    && $fields['category_title']['analyzer'] === 'russian');
+check('Типы полей фильтров и даты', $fields['status']['type'] === 'keyword'
+    && $fields['priority']['type'] === 'keyword' && $fields['category_id']['type'] === 'integer'
+    && $fields['due_date']['format'] === 'yyyy-MM-dd');
+$analysis = Search::request('POST', "/$alias/_analyze", ['analyzer' => 'russian', 'text' => 'компьютеры компьютером']);
+check('Словоформы сводятся к одной основе', array_unique(array_column($analysis['json']['tokens'], 'token')) === ['компьютер']);
+try {
+    Search::bulk([['id' => 99999, 'due_date' => 'ошибка']], $alias);
+    check('Ошибка даты в bulk обнаружена', false);
+} catch (RuntimeException $error) {
+    check('Ошибка даты в bulk обнаружена', $error->getCode() === 502 && str_contains($error->getMessage(), 'due_date'));
+}
+$reindex = Search::reindexAll();
+check('Повторная индексация заменяет индекс и сохраняет число документов', $reindex['count'] === 6
+    && count($reindex['removed']) === 1 && count(Search::request('GET', '/_cat/indices/tickets_v*', null, ['format' => 'json'])['json']) === 1);
+
+echo "\nЛР13. Полнотекстовый поиск\n";
+function searchApi(string $q, string $token, array $params = [], string $headers = ''): array
+{
+    return callApi('GET', '/api/search?' . http_build_query(['q' => $q] + $params), null, $token, $headers);
+}
+expect('Поиск требует авторизации', 'GET', '/api/search?q=test', 401);
+foreach (['q=', 'q%5B%5D=x', 'q=test&limit=0', 'q=test&offset=10000',
+    'q=test&status=bad', 'q=test&priority=bad', 'q=test&category_id=bad'] as $query) {
+    expect('Ошибка параметра ' . $query, 'GET', '/api/search?' . $query, 422, null, $operator);
+}
+foreach ([
+    ['компьютеры', 1, 'Название выше описания и учитывается словоформа'],
+    ['принтре', 4, 'Опечатка в слове принтер'],
+    ['доступа восстановление', 3, 'Обратный порядок слов'],
+    ['оборудование', 1, 'Слово только из категории'],
+    ['лицензии', 2, 'Слово только из описания'],
+] as [$q, $expectedId, $label]) {
+    $found = searchApi($q, $operator);
+    check($label, $found['status'] === 200 && ($found['data']['results'][0]['id'] ?? null) === $expectedId);
+}
+$found = searchApi('оборудование', $manager, ['limit' => 1]);
+$next = searchApi('оборудование', $manager, ['limit' => 1, 'offset' => 1]);
+check('Пагинация стабильна, счётчик показывает обе заявки', $found['data']['total'] === 2
+    && responseHeader($found, 'X-Total-Count') === '2' && count($found['data']['results']) === 1
+    && ($next['data']['results'][0]['id'] ?? null) === 4);
+check('Подсветка совпадения в категории', ($found['data']['results'][0]['highlight']['category_title'] ?? null) === '<mark>Оборудование</mark>');
+$filtered = searchApi('оборудование', $operator, ['status' => 'new', 'priority' => 'high', 'category_id' => 1]);
+check('Три фильтра применяются одновременно', array_column($filtered['data']['results'], 'id') === [1]);
+check('Фильтр исключает подходящий текст другой категории',
+    searchApi('оборудование', $operator, ['category_id' => 2])['data']['total'] === 0);
+$empty = searchApi('абракадабра', $operator);
+check('Пустой результат: 200 и сообщение', $empty['status'] === 200 && $empty['data']['results'] === []
+    && $empty['data']['total'] === 0 && $empty['data']['message'] !== null);
+$event = eventFor($empty, 'search');
+check('Запись поискового события без результатов', ($event['category'] ?? null) === 'search'
+    && $event['user_id'] === $operatorId && $event['details']['found'] === 0 && $event['details']['q'] === 'абракадабра'
+    && $event['details']['engine'] === 'opensearch' && is_int($event['details']['took_ms']));
+$longQuery = str_repeat('а', 230);
+$long = searchApi($longQuery, $operator);
+check('Текст поискового события усечён до 200 символов', mb_strlen(eventFor($long, 'search')['details']['q'] ?? '') === 200);
+expect('Оператор не читает журнал поиска', 'GET', '/api/events?type=search', 403, null, $operator);
+$events = expect('Руководитель читает журнал поиска', 'GET', '/api/events?type=search', 200, null, $manager);
+check('В ответе журнала только поисковые события', $events['data'] !== [] && array_unique(array_column($events['data'], 'type')) === ['search']);
+[$analyticsCode, $analyticsOutput] = runCli('analytics', ['--search', '--json']);
+$frequent = json_decode($analyticsOutput, true)['Поисковые запросы'] ?? [];
+check('SQL считает популярные запросы и нулевые результаты', $analyticsCode === 0
+    && (array_column($frequent, 'no_results', 'query')['абракадабра'] ?? null) === 1);
+
+if (config('debug')) {
+    $fallback = searchApi('принтер', $manager, ['category_id' => 1], "X-Search-Mode: postgres\r\n");
+    check('Резервный поиск возвращает те же поля и заголовок', $fallback['status'] === 200
+        && responseHeader($fallback, 'X-Search-Engine') === 'postgres' && $fallback['data']['engine'] === 'postgres'
+        && $fallback['data']['results'][0]['id'] === 4 && $fallback['data']['results'][0]['highlight'] === []);
+    $literal = searchApi('%', $manager, [], "X-Search-Mode: postgres\r\n");
+    check('Резервный поиск считает % буквальным символом', $literal['data']['total'] === 0);
+}
+
+echo "\nЛР13. Согласованность индекса\n";
+$queue->clear();
+$testTicket = expect('Создать заявку для поиска', 'POST', '/api/tickets', 201, [
+    'title' => 'Калибровка <b>плоттера</b>', 'description' => 'Нужна новая настройка.', 'category_id' => 1,
+], $operator);
+$testId = $testTicket['data']['id'];
+$docPath = "/$alias/_doc/$testId";
+check('Без воркера новая заявка ждёт и отсутствует в индексе', $queue->stats()['waiting'] === 1
+    && Search::request('GET', $docPath)['status'] === 404);
+[$workerCode, $workerOutput] = runCli('worker', ['--until-empty']);
+check('Воркер записывает поисковый документ', $workerCode === 0 && str_contains($workerOutput, '(search_index)')
+    && Search::request('GET', $docPath)['status'] === 200);
+$highlighted = searchApi('плоттер', $operator)['data']['results'][0]['highlight']['title'] ?? '';
+check('HTML в теме экранирован, тег mark сохранён', str_contains($highlighted, '&lt;b&gt;')
+    && !str_contains($highlighted, '<b>') && str_contains($highlighted, '<mark>плоттера</mark>'));
+expect('Переименовать заявку', 'PATCH', "/api/tickets/$testId", 200, ['title' => 'Юстировка plotunit'], $operator);
+check('До воркера поиск читает старую копию', searchApi('плоттер', $operator)['data']['total'] === 1
+    && searchApi('plotunit', $operator)['data']['total'] === 0);
+runCli('worker', ['--until-empty']);
+check('После воркера видна новая тема', searchApi('plotunit', $operator)['data']['total'] === 1
+    && searchApi('плоттер', $operator)['data']['total'] === 0);
+expect('Переименовать категорию с заявками', 'PATCH', '/api/categories/1', 200, ['title' => 'Периферия'], $manager);
+runCli('worker', ['--until-empty']);
+check('Обновлено название категории во всех её документах',
+    array_column(Search::search('периферия', '', 1)['results'], 'category_title') === ['Периферия', 'Периферия', 'Периферия']);
+expect('Восстановить исходное название категории', 'PATCH', '/api/categories/1', 200, ['title' => 'Оборудование'], $manager);
+expect('Удалить поисковую заявку', 'DELETE', "/api/tickets/$testId", 204, null, $manager);
+$queue->push('search_index', ['ticket_id' => $testId]);
+runCli('worker', ['--until-empty']);
+check('Удалённая заявка исчезла, повтор задания безопасен', Search::request('GET', $docPath)['status'] === 404
+    && searchApi('plotunit', $operator)['data']['total'] === 0 && array_sum($queue->stats()) === 0);
+
 expect('Завершение сессии оператора', 'POST', '/api/auth/logout', 204, null, $operator);
 expect('Завершение сессии руководителя', 'POST', '/api/auth/logout', 204, null, $manager);
 echo 'TOTAL '.count($results).'; FAILED '.$failed."\n";

@@ -53,3 +53,15 @@ WHERE type = 'login_failed' AND ip IS NOT NULL
 GROUP BY hour_start, ip
 HAVING COUNT(*) >= 5
 ORDER BY failures DESC, hour_start, ip;
+
+-- ЛР13. Самые частые поисковые запросы и число запросов без результата за 7 дней.
+-- Запуск отдельно: php bin/analytics.php --search
+-- @query Поисковые запросы
+SELECT lower(details ->> 'q') AS query,
+       count(*) AS requests,
+       count(*) FILTER (WHERE (details ->> 'found')::integer = 0) AS no_results
+FROM events
+WHERE type = 'search' AND occurred_at >= now() - INTERVAL '7 days'
+GROUP BY lower(details ->> 'q')
+ORDER BY requests DESC, no_results DESC, query
+LIMIT 20;

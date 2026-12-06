@@ -12,7 +12,7 @@ final class SearchApiController
         $q = trim($this->param('q'));
         $status = $this->param('status');
         $priority = $this->param('priority');
-        if ($q === '' || !mb_check_encoding($q, 'UTF-8') || mb_strlen($q) > 500) {
+        if ($q === '' || str_contains($q, "\0") || !mb_check_encoding($q, 'UTF-8') || mb_strlen($q) > 500) {
             json_error('Ошибка поискового запроса', 422, ['q' => 'Введите от 1 до 500 символов UTF-8.']);
         }
         foreach (['status' => ['statuses', $status], 'priority' => ['priorities', $priority]] as $field => [$config, $value]) {

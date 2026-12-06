@@ -1,6 +1,7 @@
 <?php
 // bin/analytics.php — выполняет SQL-запросы из sql/analytics.sql и печатает результаты таблицами.
 // Запуск:  php bin/analytics.php            # все запросы
+//          php bin/analytics.php --search   # поисковые запросы за 7 дней
 //          php bin/analytics.php --json     # результат в формате JSON (для тестов и других программ)
 // Файл sql/analytics.sql разбит на запросы строками вида «-- @query название»; строки-комментарии внутри запроса пропускаются.
 // Код завершения: 0 — все запросы выполнены, 1 — какой-то запрос не написан или упал (подсказка, какой именно, будет в выводе).
@@ -25,6 +26,13 @@ foreach (explode("\n", $text) as $line) {
     } elseif ($current !== null && !str_starts_with(ltrim($line), '--')) {
         $queries[$current] .= $line . "\n";
     }
+}
+
+$searchTitle = 'Поисковые запросы';
+if (in_array('--search', $argv, true)) {
+    $queries = array_intersect_key($queries, [$searchTitle => true]);
+} else {
+    unset($queries[$searchTitle]);
 }
 
 try {
