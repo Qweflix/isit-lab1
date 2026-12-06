@@ -36,58 +36,46 @@ final class Search
     // Если OpenSearch не отвечает (не запущен, неверный порт), метод бросает исключение с кодом 503: так же ведёт себя Queue::redis().
     public static function request(string $method, string $path, array|string|null $body = null, array $query = []): array
     {
-        // TODO 1.1  Запрос к OpenSearch. OpenSearch — обычный HTTP-сервер, поэтому запрос делается так же, как curl в терминале.
-        //           Метод должен собрать адрес, отправить запрос и вернуть код ответа вместе с разобранным JSON:
-        //             1) адрес: $c = config('search'); $url = $c['url'] . $path; если есть $query, добавьте '?' . http_build_query($query);
-        //             2) $ch = curl_init($url); настройки через curl_setopt_array:
-        //                CURLOPT_CUSTOMREQUEST => $method (GET, PUT...), CURLOPT_RETURNTRANSFER => true (вернуть ответ строкой),
-        //                CURLOPT_HTTPHEADER => заголовки, CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'], CURLOPT_TIMEOUT => $c['timeout'];
-        //             3) заголовки: 'Accept: application/json' и, если есть тело, 'Content-Type: application/json' (для строки — 'application/x-ndjson');
-        //             4) тело (если есть): CURLOPT_POSTFIELDS => массив превращается в JSON (json_encode с JSON_UNESCAPED_UNICODE), строка отправляется как есть;
-        //             5) $text = curl_exec($ch); если вернулось false, связи нет: бросьте
-        //                new \RuntimeException('Поиск недоступен: OpenSearch не отвечает (' . $c['url'] . '): ' . curl_error($ch), 503);
-        //             6) иначе верните ['status' => curl_getinfo($ch, CURLINFO_HTTP_CODE), 'json' => json_decode($text, true)].
-        //           Подсказка:
-        //              $c = config('search');
-        //              $url = $c['url'] . $path . ($query ? '?' . http_build_query($query) : '');
-        //              $headers = ['Accept: application/json'];
-        //              if ($body !== null) {
-        //                  $headers[] = 'Content-Type: ' . (is_string($body) ? 'application/x-ndjson' : 'application/json');
-        //              }
-        //              $ch = curl_init($url);
-        //              curl_setopt_array($ch, [
-        //                  CURLOPT_CUSTOMREQUEST => $method, CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers,
-        //                  CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'], CURLOPT_TIMEOUT => $c['timeout'],
-        //              ]);
-        //              if ($body !== null) {
-        //                  curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE));
-        //              }
-        //              $text = curl_exec($ch);
-        //              if ($text === false) { ... throw ..., 503 }
-        //              $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        //              curl_close($ch);
-        //              return ['status' => $status, 'json' => json_decode($text, true)];
-        //           ✔ Проверка: curl http://localhost:9200 показывает версию OpenSearch; php bin/search-check.php начнёт получать ответ
-        //             (пока без задания 1.2 он скажет «OpenSearch не отвечает»).
-        throw new \RuntimeException('Поиск недоступен: метод Search::request() ещё не написан (TODO 1.1)', 503);
+        $c = config('search');
+        $url = $c['url'] . $path . ($query ? '?' . http_build_query($query) : '');
+
+        $headers = ['Accept: application/json'];
+        if ($body !== null) {
+            $headers[] = 'Content-Type: ' . (is_string($body) ? 'application/x-ndjson' : 'application/json');
+        }
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_CUSTOMREQUEST  => $method,
+            CURLOPT_RETURNTRANSFER => true,                    // вернуть ответ строкой, а не печатать
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_NOPROXY        => "*",
+            CURLOPT_CONNECTTIMEOUT => $c['connect_timeout'],   // недоступный сервер не должен «вешать» запрос
+            CURLOPT_TIMEOUT        => $c['timeout'],
+        ]);
+        if ($body !== null) {
+            curl_setopt($ch, CURLOPT_POSTFIELDS, is_string($body) ? $body : json_encode($body, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        }
+
+        $text = curl_exec($ch);
+        if ($text === false) {                                 // нет связи: сервер выключен, неверный адрес или порт
+            $error = curl_error($ch);
+            curl_close($ch);
+            throw new \RuntimeException('Поиск недоступен: OpenSearch не отвечает (' . $c['url'] . '): ' . $error, 503);
+        }
+        $status = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        return ['status' => $status, 'json' => json_decode($text, true)];
     }
 
     // Отвечает ли OpenSearch: true — да, false — нет.
     public static function ping(): bool
     {
-        // TODO 1.2  Проверка связи. Отправьте запрос GET / (корневой адрес OpenSearch): живой сервер отвечает кодом 200 и JSON с версией
-        //           {"name": "...", "version": {"number": "2.17.1"}, ...}. Метод должен вернуть true, если код 200 и версия есть,
-        //           и false, если связи нет (исключение 503 из request() нужно поймать: проверка не должна падать).
-        //           Подсказка:
-        //              try {
-        //                  $r = self::request('GET', '/');
-        //                  return $r['status'] === 200 && isset($r['json']['version']['number']);
-        //              } catch (\RuntimeException $e) {
-        //                  return false;
-        //              }
-        //           ✔ Проверка: php bin/search-check.php — «OpenSearch отвечает: версия 2.17.1»;
-        //             OPENSEARCH_PORT=1 php bin/search-check.php — понятное сообщение «OpenSearch не отвечает» и код завершения 1.
-        return false;
+        try {
+            $r = self::request('GET', '/');                    // корневой адрес возвращает название кластера и версию
+            return $r['status'] === 200 && isset($r['json']['version']['number']);
+        } catch (\RuntimeException $e) {
+            return false;                                      // нет связи: поиск недоступен
+        }
     }
 
     // Версия OpenSearch для вывода в скриптах (ГОТОВО).
