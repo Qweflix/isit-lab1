@@ -7,10 +7,10 @@ use RuntimeException;
 
 final class Queue
 {
-    public const READY = 'queue:lab12:default';
-    public const PROCESSING = 'queue:lab12:default:processing';
-    public const DELAYED = 'queue:lab12:default:delayed';
-    public const DEAD = 'queue:lab12:default:dead';
+    public const READY = 'queue:lab13:default';
+    public const PROCESSING = 'queue:lab13:default:processing';
+    public const DELAYED = 'queue:lab13:default:delayed';
+    public const DEAD = 'queue:lab13:default:dead';
     private Redis $redis;
 
     public function __construct()

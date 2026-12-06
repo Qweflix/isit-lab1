@@ -5,7 +5,7 @@ require __DIR__ . '/bootstrap.php';
 use App\Core\Queue;
 use App\Jobs\Jobs;
 
-$drain = in_array('--drain', $argv, true);
+$drain = in_array('--drain', $argv, true) || in_array('--until-empty', $argv, true);
 $running = true;
 if (function_exists('pcntl_async_signals')) {
     pcntl_async_signals(true);

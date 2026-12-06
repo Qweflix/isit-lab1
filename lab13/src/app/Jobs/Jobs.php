@@ -8,6 +8,7 @@ final class Jobs
     {
         $handler = match ($job['type']) {
             'notification' => new NotificationJob(),
+            'search_index' => new SearchIndexJob(),
             'report' => new ReportJob(),
             'demo' => new DemoJob(),
             default => throw new \RuntimeException('Неизвестный тип задачи: ' . $job['type']),

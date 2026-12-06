@@ -58,6 +58,7 @@ abstract class ResourceApiController
         $this->validate($data);
         $row = $this->repo()->add($data);
         $this->logChange('created', $row);
+        $this->afterCreate($row);
         header('Location: /api/' . $this->resource . '/' . $row['id']);
         json_response($row,201);
     }
@@ -91,6 +92,8 @@ abstract class ResourceApiController
         json_response($row);
     }
 
+    protected function afterCreate(array $row): void {}
+    protected function afterDelete(array $row): void {}
     protected function afterUpdate(array $old, array $row): void {}
 
     public function destroy(string $id): void
@@ -99,6 +102,7 @@ abstract class ResourceApiController
         $row = $this->repo()->delete(record_id($id));
         if (!$row) json_error('Запись не найдена', 404);
         $this->logChange('deleted', $row);
+        $this->afterDelete($row);
         no_content();
     }
     private function logChange(string $action, array $row, ?array $old = null): void

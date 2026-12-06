@@ -125,7 +125,7 @@ final class Search
             $lines[] = json_encode(['index' => ['_id' => $doc['id']]]);
             $lines[] = json_encode($doc, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
         }
-        $params = $index === self::alias() ? ['require_alias' => 'true'] : [];
+        $params = $index === self::alias() ? ['require_alias' => 'true', 'refresh' => 'wait_for'] : [];
         $r = self::request('POST', '/' . $index . '/_bulk', implode("\n", $lines) . "\n", $params);
         if ($r['status'] !== 200 || ($r['json']['errors'] ?? null) !== false) {
             $reason = 'код ' . $r['status'];
@@ -261,38 +261,21 @@ final class Search
 
     public static function indexDocument(array $doc): void
     {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        throw new \RuntimeException('Добавление документа не написано (TODO 3.1)', 501);
+        // PUT /tickets/_doc/5: документ с номером 5. require_alias — «работай только через псевдоним»: если индекса ещё нет, это ошибка,
+        // а не молчаливое создание индекса со случайной структурой. refresh=wait_for — дождаться, пока документ станет виден поиску.
+        $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, ['refresh' => 'wait_for', 'require_alias' => 'true']);
+        if (!in_array($r['status'], [200, 201], true)) {       // 201 — документ создан, 200 — заменён
+            throw new \RuntimeException('Не удалось проиндексировать заявку №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        }
     }
 
 
     public static function deleteDocument(int $ticketId): void
     {
-
-
-
-
-
-
-
-
-
-
-        throw new \RuntimeException('Удаление документа не написано (TODO 3.2)', 501);
+        $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $ticketId, null, ['refresh' => 'wait_for']);
+        if ($r['status'] !== 200 && ($r['status'] !== 404 || ($r['json']['result'] ?? null) !== 'not_found')) {       // 404 — документа не было: цель достигнута
+            throw new \RuntimeException('Не удалось удалить заявку №' . $ticketId . ' из поиска: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
+        }
     }
 
 

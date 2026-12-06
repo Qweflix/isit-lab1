@@ -21,3 +21,12 @@ echo "Кеш приложения очищен.\n";
 (new \App\Core\Queue())->clear();
 foreach (glob(BASE_PATH . '/storage/reports/report-*') as $path) unlink($path);
 echo "Очередь и файлы отчётов очищены.\n";
+
+if (config('search')['enabled']) {
+    try {
+        $result = \App\Core\Search::reindexAll();
+        echo 'Поисковый индекс обновлён, документов: ' . $result['count'] . ".\n";
+    } catch (\RuntimeException $error) {
+        fwrite(STDERR, 'Индекс поиска не обновлён: ' . $error->getMessage() . ". Выполните php bin/reindex.php.\n");
+    }
+}

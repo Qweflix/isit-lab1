@@ -168,6 +168,12 @@ function runCli(string $script, array $arguments = []): array
     return [$code, implode("\n", $lines)];
 }
 
+function countWaitingJobs(string $type): int
+{
+    $jobs = Cache::redis()->lRange(Queue::READY, 0, -1);
+    return count(array_filter($jobs, static fn(string $job): bool => json_decode($job, true)['type'] === $type));
+}
+
 $pdo = Database::connection();
 $queue = new Queue();
 $queue->clear();
@@ -185,9 +191,9 @@ $ticket = expect('Создание заявки', 'POST', '/api/tickets', 201, $
 $ticketId = $ticket['data']['id'];
 $updated = expect('Смена статуса и приоритета', 'PATCH', "/api/tickets/$ticketId", 200, ['status' => 'done', 'priority' => 'high'], $operator);
 $job = responseHeader($updated, 'X-Job-Id');
-check('Задание уведомления ждёт воркера', $job !== null && $queue->stats()['waiting'] === 1);
+check('Задание уведомления ждёт воркера', $job !== null && countWaitingJobs('notification') === 1);
 $nameOnly = expect('Изменение только темы заявки', 'PATCH', "/api/tickets/$ticketId", 200, ['title' => 'Итоговая тема'], $operator);
-check('Правка темы не порождает уведомление', responseHeader($nameOnly, 'X-Job-Id') === null && $queue->stats()['waiting'] === 1);
+check('Правка темы не порождает уведомление', responseHeader($nameOnly, 'X-Job-Id') === null && countWaitingJobs('notification') === 1);
 
 $report = expect('Заказ фонового отчёта', 'POST', '/api/reports', 202, (object) [], $manager);
 $reportId = $report['data']['id'];
