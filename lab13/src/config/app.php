@@ -1,55 +1,27 @@
 <?php
-// config/app.php — настройки приложения. Файл возвращает массив.
-
 return [
-    'name'         => 'Задачи команды',   // название системы
-    'debug'        => true,               // true — в ответе 500 показывается текст ошибки (только при разработке!)
-    'token_ttl'    => 7200,               // срок жизни токена входа, секунд (2 часа)
-    'cors_origins' => [],                 // адреса клиентов с ДРУГОГО origin, которым разрешён доступ к API
-                                          // (пример: ['http://localhost:5500']); для клиента с того же адреса не нужно
-
-    // Подключение к PostgreSQL. Значения можно переопределить переменными окружения, например:
-    //   DB_PORT=5433 php -S localhost:8000 -t public
-    // (в рабочей системе пароль хранится не в коде, а в переменных окружения или в файле .env вне репозитория)
-    'db' => [
-        'host'     => getenv('DB_HOST') ?: '127.0.0.1',
-        'port'     => (int) (getenv('DB_PORT') ?: 5432),
-        'name'     => getenv('DB_NAME') ?: 'taskapp',
-        'user'     => getenv('DB_USER') ?: 'postgres',
-        'password' => getenv('DB_PASSWORD') ?: 'secret',
-    ],
-
-    // Кеш в Redis. CACHE_ENABLED=0 выключает кеш целиком (приложение работает как в лабораторной работе №9).
+    'name' => 'Система учёта заявок пользователей',
+    'statuses' => ['new' => 'Новая', 'in_progress' => 'В работе', 'done' => 'Решена'],
+    'priorities' => ['low' => 'Низкий', 'medium' => 'Средний', 'high' => 'Высокий', 'critical' => 'Критический'],
+    'debug' => getenv('APP_DEBUG') === '1',
     'cache' => [
         'enabled' => getenv('CACHE_ENABLED') !== '0',
-        'host'    => getenv('REDIS_HOST') ?: '127.0.0.1',
-        'port'    => (int) (getenv('REDIS_PORT') ?: 6379),
-        'prefix'  => 'taskapp:',          // все ключи приложения начинаются с этого префикса
-        'timeout' => 0.5,                 // секунд на подключение: недоступный Redis не должен «вешать» приложение
+        'host' => getenv('REDIS_HOST') ?: '127.0.0.1',
+        'port' => (int)(getenv('REDIS_PORT') ?: 6379),
+        'prefix' => 'support:lab13:', 'timeout' => 0.3,
+        'jitter' => true,
     ],
-
-    // Очередь фоновых задач в Redis (лабораторная работа №11). Redis тот же, что и для кеша, но очередь не зависит от кеша:
-    // CACHE_ENABLED=0 очередь не выключает. Значения можно переопределить переменными окружения.
-    'queue' => [
-        'mode'           => getenv('QUEUE_MODE') ?: 'async',            // async — через очередь; sync — выполнить сразу в запросе (для сравнения)
-        'host'           => getenv('REDIS_HOST') ?: '127.0.0.1',
-        'port'           => (int) (getenv('REDIS_PORT') ?: 6379),
-        'prefix'         => 'taskapp:',                                 // ключи очереди: taskapp:queue:default и т. д.
-        'timeout'        => 0.5,                                        // секунд на подключение
-        'read_timeout'   => 10,                                         // секунд ожидания ответа Redis (должно быть больше времени ожидания задачи в reserve)
-        'max_attempts'   => (int) (getenv('QUEUE_MAX_ATTEMPTS') ?: 3),  // сколько раз пробовать выполнить задачу, прежде чем отказаться
-        'backoff'        => (int) (getenv('QUEUE_BACKOFF') ?: 2),       // пауза перед повтором: 2 с, 4 с, 8 с... (0 — повторять сразу)
-        'notify_seconds' => (int) (getenv('NOTIFY_SECONDS') ?: 2),      // «отправка письма» занимает столько секунд (имитация медленной операции)
-        'report_seconds' => (int) (getenv('REPORT_SECONDS') ?: 2),      // «построение отчёта» занимает столько секунд
-    ],
-
-    // Полнотекстовый поиск в OpenSearch (лабораторная работа №13). SEARCH_ENABLED=0 выключает OpenSearch целиком:
-    // поиск продолжит работать через PostgreSQL (упрощённо). Адрес и порт можно переопределить переменными окружения.
     'search' => [
-        'enabled'         => getenv('SEARCH_ENABLED') !== '0',
-        'url'             => rtrim(getenv('OPENSEARCH_URL') ?: 'http://127.0.0.1:' . (getenv('OPENSEARCH_PORT') ?: '9200'), '/'),
-        'index'           => 'tasks',     // имя ПСЕВДОНИМА (alias): приложение всегда обращается к нему, а сами индексы называются tasks_v<время>
-        'connect_timeout' => 1,           // секунд на подключение: недоступный OpenSearch не должен «вешать» запрос
-        'timeout'         => 10,          // секунд на выполнение запроса
+        'url' => 'http://' . (getenv('OPENSEARCH_HOST') ?: '127.0.0.1') . ':' . (getenv('OPENSEARCH_PORT') ?: '9200'),
+        'index' => 'tickets',
+        'enabled' => getenv('SEARCH_ENABLED') !== '0',
+        'connect_timeout' => 1,
+        'timeout' => 5,
+    ],
+    'token_ttl' => 7200,
+    'db' => [
+        'host' => getenv('DB_HOST') ?: '127.0.0.1', 'port' => getenv('DB_PORT') ?: '5432',
+        'name' => getenv('DB_NAME') ?: 'supportdb', 'user' => getenv('DB_USER') ?: 'support',
+        'password' => getenv('DB_PASSWORD') ?: '',
     ],
 ];

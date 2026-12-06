@@ -1,19 +1,15 @@
 <?php
-// app/Controllers/Api/NotificationApiController.php — уведомления вошедшего участника: GET /api/notifications (ГОТОВО)
-// Уведомления создаёт воркер (app/Jobs/NotificationJob.php); здесь они только читаются.
-
 declare(strict_types=1);
-
 namespace App\Controllers\Api;
 
+use App\Core\Auth;
 use App\Models\NotificationRepository;
 
 final class NotificationApiController
 {
-    // GET /api/notifications — свои уведомления, новые сверху (чужие увидеть нельзя)
     public function index(): void
     {
-        $user = require_auth();
+        $user = Auth::user();
         json_response((new NotificationRepository())->forUser($user['id']));
     }
 }

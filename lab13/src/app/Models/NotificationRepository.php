@@ -1,6 +1,4 @@
 <?php
-// app/Models/NotificationRepository.php — уведомления участников (ГОТОВО: менять не нужно).
-
 declare(strict_types=1);
 
 namespace App\Models;
@@ -9,15 +7,14 @@ use App\Core\Database;
 
 final class NotificationRepository
 {
-    // Уведомления одного участника, новые сверху.
-    public function forUser(int $userId, int $limit = 50): array
+    public function forUser(int $id): array
     {
-        $stmt = Database::connection()->prepare(
-            'SELECT id, task_id, message, created_at FROM notifications WHERE user_id = :user_id ORDER BY id DESC LIMIT :limit'
+        $query = Database::connection()->prepare(
+            'SELECT n.id, n.job_id, n.ticket_id, n.body, n.created_at
+             FROM notifications n JOIN users u ON u.staff_id = n.staff_id
+             WHERE u.id = ? ORDER BY n.id DESC'
         );
-        $stmt->bindValue('user_id', $userId, \PDO::PARAM_INT);
-        $stmt->bindValue('limit', $limit, \PDO::PARAM_INT);
-        $stmt->execute();
-        return $stmt->fetchAll();
+        $query->execute([$id]);
+        return $query->fetchAll();
     }
 }

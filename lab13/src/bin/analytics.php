@@ -1,5 +1,5 @@
 <?php
-// bin/analytics.php — выполняет SQL-запросы из sql/analytics.sql и печатает результаты таблицами (ГОТОВО: менять не нужно).
+// bin/analytics.php — выполняет SQL-запросы из sql/analytics.sql и печатает результаты таблицами.
 // Запуск:  php bin/analytics.php            # все запросы
 //          php bin/analytics.php --json     # результат в формате JSON (для тестов и других программ)
 // Файл sql/analytics.sql разбит на запросы строками вида «-- @query название»; строки-комментарии внутри запроса пропускаются.
@@ -42,7 +42,7 @@ foreach ($queries as $title => $sql) {
         $results[$title] = null;
         $problems++;
         if (!$json) {
-            echo "\n$title\n  (запрос не написан: найдите TODO под этим заголовком в sql/analytics.sql)\n";
+            echo "\n$title\n  (пустой запрос в sql/analytics.sql)\n";
         }
         continue;
     }

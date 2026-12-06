@@ -1,170 +1,221 @@
-/* Готовое оформление. Менять не обязательно. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+}
 
 body {
-  font-family: Arial, sans-serif;
-  background: #f3f4f6;
-  color: #222;
-  margin: 0;
+  background-color: #f4f6f9;
+  color: #333;
+  padding: 24px;
 }
 
-/* Содержимое по центру страницы */
 .container {
-  max-width: 900px;
+  max-width: 960px;
   margin: 0 auto;
-  padding: 20px;
 }
 
-/* Белая карточка */
+header {
+  margin-bottom: 24px;
+}
+
+h1 {
+  font-size: 26px;
+  color: #1a202c;
+}
+
+.subtitle {
+  color: #718096;
+  font-size: 14px;
+}
+
 .card {
-  background: white;
-  border: 1px solid #ddd;
-  border-radius: 6px;
+  background: #fff;
+  border-radius: 8px;
   padding: 20px;
   margin-bottom: 20px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.06);
 }
 
-/* Поля форм */
+.form-group {
+  margin-bottom: 14px;
+}
+
 label {
   display: block;
-  margin-top: 12px;
-  font-weight: bold;
-}
-
-input, select, textarea {
-  width: 100%;
-  box-sizing: border-box;
-  padding: 8px;
-  margin-top: 4px;
-  font-size: 16px;
-  border: 1px solid #bbb;
-  border-radius: 4px;
-}
-
-/* Сообщение об ошибке под полем (красный текст) */
-.error {
-  color: #c0392b;
   font-size: 14px;
-  min-height: 18px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  color: #4a5568;
 }
 
-/* Кнопки */
-button {
+input[type='text'],
+select {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 6px;
+  font-size: 14px;
+  outline: none;
+}
+
+input[type='text']:focus,
+select:focus {
+  border-color: #3182ce;
+}
+
+.error-text {
+  color: #e53e3e;
+  font-size: 12px;
+  margin-top: 4px;
+  min-height: 16px;
+}
+
+.btn {
   padding: 8px 16px;
-  font-size: 16px;
-  border: 1px solid #aaa;
-  border-radius: 4px;
-  background: white;
+  border: none;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: pointer;
+  transition: opacity 0.2s;
 }
 
-button.primary {
-  background: #2f80c9;
-  border-color: #2f80c9;
-  color: white;
-}
-
-button.danger {
-  color: #c0392b;
-  border-color: #c0392b;
-}
-
-button:disabled {
+.btn:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
 
-/* Строка с фильтрами */
-.toolbar {
-  display: flex;
-  gap: 10px;
-  margin-bottom: 15px;
+.btn-primary {
+  background: #3182ce;
+  color: #fff;
+}
+.btn-success {
+  background: #38a169;
+  color: #fff;
+}
+.btn-action {
+  background: #e2e8f0;
+  color: #2d3748;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+.btn-delete {
+  background: #fed7d7;
+  color: #c53030;
+  padding: 4px 8px;
+  font-size: 12px;
+  margin-left: 6px;
 }
 
-/* Таблица */
-table {
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  align-items: flex-end;
+}
+
+.controls .control-group {
+  flex: 1;
+  min-width: 150px;
+}
+
+.controls .search-box {
+  flex: 2;
+  min-width: 200px;
+}
+
+.stats {
+  font-weight: 600;
+  font-size: 14px;
+  align-self: center;
+}
+
+.badge {
+  background: #e2e8f0;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+.message-box {
+  padding: 12px 16px;
+  border-radius: 6px;
+  margin-bottom: 20px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.data-table {
   width: 100%;
   border-collapse: collapse;
-  background: white;
-}
-
-th, td {
-  padding: 10px;
   text-align: left;
-  border-bottom: 1px solid #ddd;
 }
 
-th {
-  background: #eef1f5;
+.data-table th,
+.data-table td {
+  padding: 12px;
+  border-bottom: 1px solid #e2e8f0;
+  font-size: 14px;
 }
 
-/* Сообщения «Загрузка…», «Ничего не найдено», ошибки */
-.message {
-  padding: 15px;
-  margin-bottom: 15px;
-  border-radius: 4px;
-  background: #e8f0f8;
+.data-table th {
+  background: #f7fafc;
+  color: #4a5568;
 }
 
-.message.error-message {
-  background: #fdecea;
-  color: #c0392b;
+/* Оформление выполненной строки */
+tr.done td {
+  color: #a0aec0;
+  text-decoration: line-through;
 }
 
-/* Верхняя панель */
-.topbar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  background: white;
-  padding: 10px 20px;
-  border-bottom: 1px solid #ddd;
+tr.done .btn-action {
+  text-decoration: none;
 }
 
-/* Нужно, чтобы атрибут hidden скрывал элементы */
 [hidden] {
   display: none !important;
 }
-
-/* ---- Лабораторная работа №9 ---- */
-
-/* Подсказка под формой входа */
-.hint {
-  margin-top: 20px;
-  font-size: 13px;
-  color: #666;
-  line-height: 1.6;
+h2 {
+  font-size: 19px;
+  margin-bottom: 16px;
 }
-
-code {
-  background: #eef1f5;
-  padding: 1px 5px;
-  border-radius: 3px;
-  font-size: 0.95em;
-}
-
-/* Роль участника в верхней панели */
-.badge {
-  display: inline-block;
-  margin: 0 10px 0 6px;
-  padding: 2px 10px;
-  border-radius: 100px;
-  background: #e8f0f8;
-  color: #2f80c9;
-  font-size: 13px;
-}
-
-/* Кнопки в строке таблицы */
-td button {
-  padding: 4px 10px;
+input[type='email'],
+input[type='password'],
+input[type='date'],
+textarea {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e0;
+  border-radius: 6px;
   font-size: 14px;
 }
-
-.done-mark {
-  color: #2d7a4f;
-  font-size: 14px;
+.error-text {
+  display: block;
 }
-
-/* Полнотекстовый поиск (лабораторная работа №13) */
-.search-results { list-style: none; margin: 8px 0 0; padding: 0; }
-.search-results li { padding: 8px 0; border-top: 1px solid #e5e5e5; }
-.search-results mark { background: #ffe58f; padding: 0 2px; border-radius: 2px; }
+#login-panel {
+  max-width: 440px;
+  margin: 32px auto;
+}
+#ticket-form .controls {
+  margin-bottom: 12px;
+}
+.table-wrap {
+  overflow-x: auto;
+}
+button {
+  margin: 2px;
+}
+small {
+  display: block;
+  color: #718096;
+}
+.message-box.error {
+  background: #fed7d7;
+  color: #9b2c2c;
+}
+.message-box.success {
+  background: #c6f6d5;
+  color: #22543d;
+}

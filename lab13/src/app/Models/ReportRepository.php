@@ -1,30 +1,19 @@
 <?php
-// app/Models/ReportRepository.php — отчёты для руководителя.
-
 declare(strict_types=1);
-
 namespace App\Models;
-
-use App\Core\Database;
-
+use App\Core\{Database, Cache};
 final class ReportRepository
 {
-    // Сводка по проектам: сколько задач в каждом статусе и сколько просрочено.
-    // Запрос читает ВСЕ задачи, поэтому на большой таблице он выполняется заметное время: хороший кандидат для кеша.
     public function summary(): array
     {
-        return Database::connection()->query("
-            SELECT p.id AS project_id,
-                   p.title,
-                   COUNT(t.id)                                                          AS total,
-                   COUNT(t.id) FILTER (WHERE t.status = 'new')                          AS new,
-                   COUNT(t.id) FILTER (WHERE t.status = 'in_progress')                  AS in_progress,
-                   COUNT(t.id) FILTER (WHERE t.status = 'done')                         AS done,
-                   COUNT(t.id) FILTER (WHERE t.status <> 'done' AND t.due_date < CURRENT_DATE) AS overdue
-            FROM projects p
-            LEFT JOIN tasks t ON t.project_id = p.id
-            GROUP BY p.id, p.title
-            ORDER BY p.id
-        ")->fetchAll();
+        $key='report:summary:t'.Cache::version('tickets').':c'.Cache::version('categories');
+        return Cache::remember($key,120,fn()=>Database::connection()->query(
+            "SELECT c.id AS category_id, c.title AS category_title, count(t.id)::int AS total,
+            count(t.id) FILTER (WHERE t.status='new')::int AS new,
+            count(t.id) FILTER (WHERE t.status='in_progress')::int AS in_progress,
+            count(t.id) FILTER (WHERE t.status='done')::int AS done,
+            count(t.id) FILTER (WHERE t.assignee_id IS NULL)::int AS unassigned
+            FROM categories c LEFT JOIN tickets t ON t.category_id=c.id GROUP BY c.id,c.title ORDER BY c.id"
+        )->fetchAll());
     }
 }

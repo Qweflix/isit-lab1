@@ -1,17 +1,22 @@
 <?php
-// app/Core/Router.php — маршрутизатор: по методу и адресу запроса выбирает контроллер.
-
 declare(strict_types=1);
-
 namespace App\Core;
 
 final class Router
 {
-    // Таблица маршрутов. Каждый маршрут — массив из трёх значений:
-    //   метод (GET/POST/PUT/PATCH/DELETE), шаблон адреса (/tasks/{id}) и обработчик ([Класс::class, 'метод'])
     private array $routes = [];
+    private ?string $matchedPath = null;
 
-    // Регистрация маршрутов: $router->get('/tasks', [TaskController::class, 'index']);
+    public function matchedPath(): ?string
+    {
+        return $this->matchedPath;
+    }
+
+    public function add(string $method, string $path, array $handler): void
+    {
+        $this->routes[] = ['method' => strtoupper($method), 'path' => $path, 'handler' => $handler];
+    }
+
     public function get(string $path, array $handler): void
     {
         $this->add('GET', $path, $handler);
@@ -22,7 +27,6 @@ final class Router
         $this->add('POST', $path, $handler);
     }
 
-    // Для REST API: обновление и удаление
     public function put(string $path, array $handler): void
     {
         $this->add('PUT', $path, $handler);
@@ -38,59 +42,46 @@ final class Router
         $this->add('DELETE', $path, $handler);
     }
 
-    private function add(string $method, string $path, array $handler): void
-    {
-        $this->routes[] = ['method' => $method, 'path' => $path, 'handler' => $handler];
-    }
-
-    // Находит подходящий маршрут и передаёт управление контроллеру
     public function dispatch(string $method, string $uri): void
     {
-        // Из /tasks/5?status=done берём только путь /tasks/5; завершающий «/» отбрасываем
-        $path = rtrim(parse_url($uri, PHP_URL_PATH) ?: '/', '/') ?: '/';
-
-        $allowed = [];                                     // методы, которые есть у этого адреса
-
-        // Маршруты проверяются по порядку: срабатывает первый подходящий
+        // Query-параметры не участвуют в выборе маршрута.
+        $path = parse_url($uri, PHP_URL_PATH);
+        if (!is_string($path)) {
+            notFound();
+        }
+        $allowed = [];
         foreach ($this->routes as $route) {
-            $params = $this->match($route['path'], $path);
-            if ($params === null) {
-                continue;                                  // адрес не подходит: пробуем следующий
+            $names = [];
+            $parts = explode('/', $route['path']);
+            foreach ($parts as &$part) {
+                if (preg_match('/^\{([a-zA-Z_][a-zA-Z0-9_]*)\}$/', $part, $match)) {
+                    $names[] = $match[1];
+                    $part = '([^/]+)';
+                } else {
+                    $part = preg_quote($part, '~');
+                }
             }
-            if ($route['method'] !== $method) {
-                $allowed[] = $route['method'];             // адрес есть, но для другого метода: запоминаем
+            unset($part);
+            if (!preg_match('~^' . implode('/', $parts) . '$~D', $path, $matches)) {
                 continue;
             }
-
-            [$class, $action] = $route['handler'];         // например, TaskController::class и 'show'
-            $controller = new $class();                    // создаём объект контроллера
-            $controller->$action(...$params);              // вызываем метод, передав параметры из адреса
+            $allowed[] = $route['method'];
+            if ($method !== $route['method']) {
+                continue;
+            }
+            array_shift($matches);
+            $numeric = !array_filter($matches, static fn(string $value): bool => !preg_match('/^[0-9]{1,10}$/D', $value));
+            $this->matchedPath = $numeric ? $path : $route['path'];
+            $parameters = array_combine($names, array_map('rawurldecode', $matches));
+            [$class, $action] = $route['handler'];
+            (new $class())->$action(...$parameters);
             return;
         }
-
-        // Ни один маршрут не подошёл
-        if ($allowed && is_api_request()) {
-            // Адрес существует, но не для этого метода (например, DELETE /api/users): код 405
+        if (is_api_request() && $allowed !== []) {
             header('Allow: ' . implode(', ', array_unique($allowed)));
-            json_error('Метод ' . $method . ' для этого адреса не поддерживается', 405);
+            json_error('Метод не разрешён', 405);
         }
-        if (is_api_request()) {
-            json_error('Адрес ' . $path . ' не найден', 404);
-        }
-        not_found_page($path);                             // страница не найдена (для браузера)
-    }
-
-    // Сравнивает шаблон маршрута с адресом.
-    //   match('/tasks/{id}', '/tasks/5')  вернёт ['id' => '5']
-    //   match('/tasks', '/tasks')         вернёт []   (маршрут подошёл, параметров нет)
-    //   match('/tasks', '/projects')      вернёт null (не подошёл)
-    private function match(string $pattern, string $path): ?array
-    {
-        // {id} превращаем в кусочек регулярного выражения «любые символы, кроме /»
-        $regex = '#^' . preg_replace('#\{(\w+)\}#', '(?P<$1>[^/]+)', $pattern) . '$#';
-        if (!preg_match($regex, $path, $matches)) {
-            return null;
-        }
-        return array_filter($matches, 'is_string', ARRAY_FILTER_USE_KEY);   // оставляем только именованные части
+        // Для HTML-страниц сохраняется поведение ЛР6 (404).
+        notFound();
     }
 }

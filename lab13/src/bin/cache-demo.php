@@ -1,31 +1,10 @@
 <?php
-// bin/cache-demo.php — проверка методов Cache без приложения: set, get, remember.
-// Запуск:  php bin/cache-demo.php
-
-declare(strict_types=1);
-
-define('BASE_PATH', dirname(__DIR__));
-define('APP_PATH', BASE_PATH . '/app');
-require APP_PATH . '/autoload.php';
-require APP_PATH . '/helpers.php';
-
+require __DIR__.'/bootstrap.php';
 use App\Core\Cache;
-
-Cache::forget('demo:value', 'demo:slow');
-
-echo "--- set и get\n";
-echo 'get до записи:    ', json_encode(Cache::get('demo:value'), JSON_UNESCAPED_UNICODE), "\n";   // ключа ещё нет: null
-Cache::set('demo:value', ['title' => 'Привет', 'items' => [1, 2, 3]], 30);   // положили на 30 секунд
-echo 'get после записи: ', json_encode(Cache::get('demo:value'), JSON_UNESCAPED_UNICODE), "\n";   // массив вернулся таким же
-
-echo "--- remember: «медленная» функция выполняется 1 секунду\n";
-$slow = function (): array {
-    sleep(1);
-    return ['answer' => 42];
-};
-foreach ([1, 2, 3] as $n) {
-    $start = microtime(true);
-    $value = Cache::remember('demo:slow', 30, $slow);
-    printf("вызов %d: %.3f с, статус %s, значение %s\n", $n, microtime(true) - $start, Cache::status(), json_encode($value));
+Cache::clear();
+for ($i=1;$i<=2;$i++) {
+    $start=hrtime(true);
+    $value=Cache::remember('demo:slow',30,function(){usleep(1000000);return ['result'=>'Данные из медленного источника'];});
+    printf("Вызов %d: %s, %.3f мс; %s\n",$i,Cache::status(),(hrtime(true)-$start)/1e6,$value['result']);
 }
-echo "Проверьте в Redis: docker compose exec redis redis-cli TTL taskapp:demo:value\n";
+$redis=Cache::redis();if($redis) echo 'TTL demo:slow = '.$redis->ttl(Cache::key('demo:slow'))." секунд\n";

@@ -1,46 +1,41 @@
 <?php
-// app/Core/Auth.php — выдача и проверка токенов входа (ГОТОВО: менять не нужно).
-//
-// Токен — длинная случайная строка, «пропуск» в систему. Сервер выдаёт его после проверки пароля,
-// клиент присылает с каждым запросом в заголовке «Authorization: Bearer <токен>».
-// В таблице auth_tokens хранится не сам токен, а его хеш (SHA-256): если таблица утечёт, войти по ней нельзя.
-// Рядом записаны номер участника и время, когда токен перестанет действовать.
-
 declare(strict_types=1);
-
 namespace App\Core;
-
-use App\Models\UserRepository;
-
 final class Auth
 {
-    // Создаёт токен для участника. Возвращает ['token' => '...', 'expires_at' => '2026-10-27T12:00:00+00:00'].
-    public static function issueToken(int $userId): array
+    private static ?array $identifiedUser = null;
+
+    public static function identifiedUser(): ?array
     {
-        $token = bin2hex(random_bytes(32));                // 64 случайных символа
-        $expires = time() + (int) config('token_ttl');
-
-        $pdo = Database::connection();
-        $pdo->exec('DELETE FROM auth_tokens WHERE expires_at < now()');   // заодно убираем просроченные токены
-        $stmt = $pdo->prepare('INSERT INTO auth_tokens (token_hash, user_id, expires_at) VALUES (:hash, :user_id, to_timestamp(:expires))');
-        $stmt->execute(['hash' => hash('sha256', $token), 'user_id' => $userId, 'expires' => $expires]);
-
-        return ['token' => $token, 'expires_at' => date('c', $expires)];
+        return self::$identifiedUser;
     }
 
-    // Находит участника по токену. Токен не найден или срок вышел — null.
-    public static function userByToken(string $token): ?array
+    public static function token(): string
     {
-        $stmt = Database::connection()->prepare('SELECT user_id FROM auth_tokens WHERE token_hash = :hash AND expires_at > now()');
-        $stmt->execute(['hash' => hash('sha256', $token)]);
-        $userId = $stmt->fetchColumn();
-        return $userId === false ? null : (new UserRepository())->find((int) $userId);
+        $header = $_SERVER['HTTP_AUTHORIZATION'] ?? '';
+        if (!preg_match('/^Bearer ([a-f0-9]{64})$/D', $header, $m)) {
+            header('WWW-Authenticate: Bearer');
+            json_error('Требуется авторизация', 401);
+        }
+        return $m[1];
     }
-
-    // Делает токен недействительным (выход из системы).
-    public static function revoke(string $token): void
+    public static function user(): array
     {
-        $stmt = Database::connection()->prepare('DELETE FROM auth_tokens WHERE token_hash = :hash');
-        $stmt->execute(['hash' => hash('sha256', $token)]);
+        if (self::$identifiedUser !== null) {
+            return self::$identifiedUser;
+        }
+        $hash = hash('sha256', self::token());
+        $s = Database::connection()->prepare('SELECT u.id, u.name, u.email, u.role FROM users u JOIN auth_tokens t ON t.user_id=u.id WHERE t.token_hash=:hash AND t.expires_at>CURRENT_TIMESTAMP');
+        $s->execute(['hash' => $hash]);
+        $user = $s->fetch();
+        if (!$user) {
+            header('WWW-Authenticate: Bearer');
+            json_error('Сессия истекла. Войдите снова.', 401);
+        }
+        return self::$identifiedUser = $user;
+    }
+    public static function requireRole(string $role): void
+    {
+        if (self::user()['role'] !== $role) json_error('Недостаточно прав для этого действия', 403);
     }
 }

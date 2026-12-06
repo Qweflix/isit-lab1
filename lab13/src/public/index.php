@@ -1,55 +1,53 @@
 <?php
-// public/index.php — единая точка входа (front controller).
-// Веб-сервер отправляет сюда все запросы, кроме файлов клиента из public/client/.
-
 declare(strict_types=1);
-
+// В режиме встроенного сервера отдаём только файлы из public/client.
+$path = parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH);
+if (PHP_SAPI === 'cli-server' && is_string($path) && str_starts_with($path, '/client/')) {
+    $file = realpath(__DIR__ . rawurldecode($path));
+    if ($file && str_starts_with($file, __DIR__ . '/client/') && is_file($file)) return false;
+    if ($path === '/client/') { readfile(__DIR__.'/client/index.html'); return; }
+}
 define('BASE_PATH', dirname(__DIR__));
 define('APP_PATH', BASE_PATH . '/app');
-
 require APP_PATH . '/autoload.php';
 require APP_PATH . '/helpers.php';
+use App\Core\Events;
 
-// CORS: для клиента с другого адреса. Браузер перед «сложным» запросом присылает пробный запрос OPTIONS (preflight)
-// и спрашивает, можно ли; отвечаем 204 с разрешающими заголовками (ГОТОВО).
-if (is_api_request()) {
-    send_cors_headers();
-    if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') {
-        no_content();
-    }
+function record_server_error(Throwable $error, int $status, ?string $path): void
+{
+    Events::log('server_error', 'Ошибка обработки запроса', ['details' => [
+        'class' => get_class($error),
+        'file' => str_replace(BASE_PATH . '/', '', $error->getFile()),
+        'line' => $error->getLine(),
+        'method' => $_SERVER['REQUEST_METHOD'],
+        'path' => $path,
+        'code' => $status,
+    ]]);
 }
 
-// Номер запроса: клиент получает его в заголовке X-Request-Id, а события журнала хранят тот же номер (ГОТОВО).
-if (is_api_request()) {
-    header('X-Request-Id: ' . App\Core\Events::requestId());
-}
-
-$router = new App\Core\Router();
-require BASE_PATH . '/routes/web.php';
-
+header('X-Request-Id: ' . Events::requestId());
+header('X-Content-Type-Options: nosniff');
+header('Cache-Control: no-store');
+$router = new \App\Core\Router();
 try {
-    // Охранник: весь API, кроме входа, доступен только с действительным токеном.
-    // Проверка стоит здесь, в одном месте, чтобы нельзя было забыть защитить новый адрес.
-    if (is_api_request() && !is_public_api()) {
-        require_auth();                                    // нет токена — ответ 401, дальше код не идёт
-    }
+    // Все API защищены; открыт только точный маршрут входа.
+    if (is_api_request() && !($path === '/api/auth/login' && $_SERVER['REQUEST_METHOD'] === 'POST')) \App\Core\Auth::user();
+    require BASE_PATH . '/routes/web.php';
     $router->dispatch($_SERVER['REQUEST_METHOD'], $_SERVER['REQUEST_URI']);
-} catch (Throwable $e) {
-    App\Core\Events::log('server_error', 'Ошибка сервера: ' . $e->getMessage(), [
-        'details' => [
-            'class'  => get_class($e),
-            'file'   => basename($e->getFile()) . ':' . $e->getLine(),
-            'method' => $_SERVER['REQUEST_METHOD'],
-            'path'   => parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH),       // только путь: в строке запроса могут быть чужие данные
-            'code'   => $e->getCode() === 503 ? 503 : 500,
-        ],
-    ]);
-    if (is_api_request()) {
-        if ($e->getCode() === 503) {                       // база данных недоступна (см. Database::connection)
-            json_error($e->getMessage(), 503);
-        }
-        json_error(config('debug') ? $e->getMessage() : 'Внутренняя ошибка сервера', 500);
-    }
-    http_response_code(500);
-    echo '<h1>500</h1><p>' . (config('debug') ? e($e->getMessage()) : 'Внутренняя ошибка сервера') . '</p>';
+} catch (\App\Core\DatabaseUnavailable $error) {
+    error_log('Database connection unavailable');
+    record_server_error($error, 503, $router->matchedPath());
+    json_error('База данных недоступна',503);
+} catch (PDOException $error) {
+    error_log('Database error SQLSTATE=' . $error->getCode());
+    $state = (string)$error->getCode();
+    if (in_array($state,['23503','23505'],true)) json_error('Конфликт связанных или уникальных данных',409);
+    $unavailable = str_starts_with($state, '08') || $state === '57P01' || $state === 'HY000';
+    $status = $unavailable ? 503 : 500;
+    record_server_error($error, $status, $router->matchedPath());
+    json_error($unavailable ? 'База данных недоступна' : 'Ошибка сервера, попробуйте позже', $status);
+} catch (Throwable $error) {
+    error_log(get_class($error) . ' at ' . $error->getFile() . ':' . $error->getLine());
+    record_server_error($error, 500, $router->matchedPath());
+    json_error('Ошибка сервера, попробуйте позже',500);
 }

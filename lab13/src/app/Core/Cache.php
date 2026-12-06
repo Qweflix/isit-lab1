@@ -1,182 +1,133 @@
 <?php
-// app/Core/Cache.php — кеш приложения в Redis (лекция 3.1).
-//
-// Кеш — быстрое хранилище копий данных, которые часто нужны и долго достаются из базы.
-// Все методы устроены так, чтобы кеш был ускорителем, а не обязательной частью: если Redis недоступен
-// или выключен, приложение работает как раньше, просто медленнее (статус BYPASS).
-//
-// Значения хранятся в Redis как строки JSON, поэтому в кеш можно класть массивы.
-// К каждому ключу автоматически добавляется префикс из config/app.php (taskapp:), чтобы ключи приложения
-// не смешивались с чужими.
-
 declare(strict_types=1);
-
 namespace App\Core;
-
-use Redis;
-use RedisException;
 
 final class Cache
 {
-    private static ?Redis $redis = null;
-    private static bool $failed = false;                   // подключиться не удалось: больше не пытаемся в этом запросе
-    private static string $status = 'BYPASS';              // чем закончился последний remember(): HIT, MISS или BYPASS
+    private static ?\Redis $connection = null;
+    private static bool $failed = false;
+    private static string $status = 'BYPASS';
 
-    // Включён ли кеш для этого запроса.
-    public static function enabled(): bool
+    public static function redis(): ?\Redis
     {
-        if (!config('cache')['enabled']) {
-            return false;                                   // выключен настройкой CACHE_ENABLED=0
-        }
-        // Режим измерений: заголовок «X-Cache-Mode: off» обходит кеш для одного запроса (только при debug = true).
-        // Так можно сравнить скорость с кешем и без него, не перезапуская сервер.
-        if (config('debug') && ($_SERVER['HTTP_X_CACHE_MODE'] ?? '') === 'off') {
-            return false;
-        }
-        return true;
-    }
-
-    // Соединение с Redis или null, если кеш выключен или Redis недоступен.
-    public static function redis(): ?Redis
-    {
-        if (!self::enabled() || self::$failed) {
+        if (self::$failed || !config('cache')['enabled'] || !class_exists(\Redis::class)) return null;
+        if (self::$connection) return self::$connection;
+        try {
+            $c = config('cache');
+            $redis = new \Redis();
+            $redis->connect($c['host'], $c['port'], $c['timeout']);
+            $redis->setOption(\Redis::OPT_READ_TIMEOUT, $c['timeout']);
+            $redis->ping();
+            return self::$connection = $redis;
+        } catch (\RedisException $e) {
+            self::failure($e);
             return null;
         }
-        if (self::$redis === null) {
-            try {
-                $c = config('cache');
-                $redis = new Redis();
-                $redis->connect($c['host'], $c['port'], $c['timeout']);   // подключение с коротким таймаутом
-                $redis->setOption(Redis::OPT_PREFIX, $c['prefix']);       // префикс ключей: taskapp:
-                $redis->ping();                                           // проверяем, что сервер отвечает
-                self::$redis = $redis;
-            } catch (RedisException $e) {
-                self::$failed = true;                                     // Redis недоступен: работаем без кеша, но не падаем
-                error_log('Redis недоступен: ' . $e->getMessage());
-                return null;
-            }
-        }
-        return self::$redis;
     }
 
-    // Значение по ключу или null, если ключа нет (или Redis недоступен).
-    public static function get(string $key): mixed
+    private static function failure(\RedisException $e): void
     {
-        $redis = self::redis();
-        if ($redis === null) {
-            return null;
-        }
-        try {
-            $raw = $redis->get($key);                                     // строка JSON или false, если ключа нет
-        } catch (RedisException $e) {
-            return null;
-        }
-        return $raw === false ? null : json_decode($raw, true);
+        // После первой ошибки до конца HTTP-запроса Redis больше не вызывается.
+        self::$failed = true;
+        self::$connection = null;
+        self::status('BYPASS');
+        error_log('Redis unavailable; cache bypassed');
     }
 
-    // Кладёт значение в кеш на $ttl секунд. После этого срока Redis удалит ключ сам.
-    public static function set(string $key, mixed $value, int $ttl): void
+    public static function key(string $key): string { return config('cache')['prefix'] . $key; }
+    public static function status(?string $value = null): string
     {
-        $redis = self::redis();
-        if ($redis === null) {
-            return;
+        if ($value !== null) {
+            self::$status = $value;
+            if (PHP_SAPI !== 'cli' && !headers_sent()) header('X-Cache: ' . $value);
         }
-        try {
-            $redis->setex($key, $ttl, json_encode($value, JSON_UNESCAPED_UNICODE));   // SET с временем жизни
-        } catch (RedisException $e) {
-            // не получилось записать в кеш: не страшно, при следующем запросе попробуем снова
-        }
-    }
-
-    // Главный метод: «достань из кеша, а если там нет — получи из источника и положи в кеш».
-    //   $key  — ключ,  $ttl — время жизни в секундах,  $load — функция, которая достаёт данные из базы
-    public static function remember(string $key, int $ttl, callable $load): mixed
-    {
-        if (self::redis() === null) {
-            self::mark('BYPASS');                                         // кеша нет: просто идём в базу
-            return $load();
-        }
-        $cached = self::get($key);                                        // 1. проверить кеш
-        if ($cached !== null) {
-            self::mark('HIT');                                            // попадание: база не нужна
-            return $cached;
-        }
-        $value = $load();                                                 // 2. промах: получить из базы
-        if ($value !== null) {                                            //    (отсутствие записи в кеш не кладём)
-            self::set($key, $value, $ttl);                                // 3. сохранить в Redis с временем жизни
-        }
-        self::mark('MISS');
-        return $value;                                                    // 4. вернуть данные
-    }
-
-    // Удаляет ключи из кеша (инвалидация: данные изменились, копия устарела).
-    public static function forget(string ...$keys): void
-    {
-        $redis = self::redis();
-        if ($redis === null || $keys === []) {
-            return;
-        }
-        try {
-            $redis->del(...$keys);
-        } catch (RedisException $e) {
-            // кеш недоступен: копии устареют сами по истечении времени жизни
-        }
-    }
-
-    // Номер версии набора ключей (0, если ещё не создан). Нужен для массовой инвалидации: см. bump().
-    public static function version(string $name): int
-    {
-        return (int) (self::get($name) ?? 0);
-    }
-
-    // Увеличивает номер версии на 1. Ключи, в имя которых входит номер версии, перестают использоваться:
-    // новые запросы ищут ключи с новой версией, а старые Redis удалит по истечении времени жизни.
-    public static function bump(string $name): void
-    {
-        $redis = self::redis();
-        if ($redis === null) {
-            return;
-        }
-        try {
-            $redis->incr($name);
-        } catch (RedisException $e) {
-            // см. forget()
-        }
-    }
-
-    // Статус последнего remember(): HIT (из кеша), MISS (из базы, положили в кеш) или BYPASS (кеша нет).
-    public static function status(): string
-    {
         return self::$status;
     }
 
-    // Запоминает статус и сообщает его клиенту заголовком X-Cache: так видно, откуда пришли данные.
-    private static function mark(string $status): void
+    public static function get(string $key, bool &$found = false): mixed
     {
-        self::$status = $status;
-        if (PHP_SAPI !== 'cli' && !headers_sent()) {
-            header('X-Cache: ' . $status);
-        }
+        $found = false;
+        $redis = self::redis();
+        if (!$redis) return null;
+        try {
+            $raw = $redis->get(self::key($key));
+            if ($raw === false) return null;
+            $data = json_decode($raw, true, 512, JSON_THROW_ON_ERROR);
+            if (!is_array($data) || !array_key_exists('value', $data)) return null;
+            $found = true;
+            return $data['value'];
+        } catch (\JsonException $e) {
+            // Повреждённый JSON считается промахом; результат БД перезапишет ключ.
+            return null;
+        } catch (\RedisException $e) { self::failure($e); return null; }
     }
 
-    // Удаляет ВСЕ ключи приложения (с префиксом из настроек). Возвращает число удалённых ключей.
-    // Используется при сбросе базы, в тестах и измерениях; чужие ключи в Redis не затрагиваются.
-    public static function flushApp(): int
+    public static function set(string $key, mixed $value, int $ttl): bool
     {
         $redis = self::redis();
-        if ($redis === null) {
-            return 0;
+        if (!$redis) return false;
+        $ttl = max(1, $ttl);
+        if (config('cache')['jitter']) $ttl += random_int(0, (int) floor($ttl * 0.15));
+        try {
+            return $redis->setex(self::key($key), $ttl, json_encode(['value' => $value], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+        } catch (\RedisException $e) { self::failure($e); return false; }
+    }
+
+    public static function remember(string $key, int $ttl, callable $loader): mixed
+    {
+        $off = config('debug') && strtolower($_SERVER['HTTP_X_CACHE_MODE'] ?? '') === 'off';
+        if ($off || !self::redis()) {
+            self::status('BYPASS');
+            return $loader();
         }
-        $prefix = config('cache')['prefix'];
-        $removed = 0;
-        $iterator = null;
-        do {
-            $keys = $redis->scan($iterator, $prefix . '*', 200);          // SCAN возвращает ключи уже с префиксом
-            foreach ($keys ?: [] as $key) {
-                $redis->del(substr($key, strlen($prefix)));               // а del добавит префикс сам, поэтому отрезаем
-                $removed++;
+        $found = false;
+        $value = self::get($key, $found);
+        if ($found) { self::status('HIT'); return $value; }
+        $value = $loader();
+        $saved = self::set($key, $value, $ttl);
+        self::status($saved ? 'MISS' : 'BYPASS');
+        return $value;
+    }
+
+    public static function version(string $scope): string
+    {
+        if (config('debug') && strtolower($_SERVER['HTTP_X_CACHE_MODE'] ?? '') === 'off') return 'bypass';
+        $redis = self::redis();
+        if (!$redis) return 'bypass';
+        try {
+            $key = self::key($scope . ':version');
+            // Случайный начальный номер исключает совпадение со старыми ключами
+            // при удалении только ключа версии; затем используется INCR.
+            $redis->set($key, (string) random_int(1, 1000000000000), ['nx']);
+            return (string) $redis->get($key);
+        } catch (\RedisException $e) { self::failure($e); return 'bypass'; }
+    }
+
+    public static function invalidate(string $resource): void
+    {
+        self::status('BYPASS');
+        $redis = self::redis();
+        if (!$redis) return;
+        $scopes = $resource === 'categories' ? ['categories', 'tickets'] : ['tickets'];
+        try {
+            foreach ($scopes as $scope) {
+                self::version($scope);
+                $redis->incr(self::key($scope . ':version'));
             }
-        } while ($iterator > 0);
-        return $removed;
+        } catch (\RedisException $e) { self::failure($e); }
+    }
+
+    public static function clear(): void
+    {
+        $redis = self::redis();
+        if (!$redis) return;
+        try {
+            // SCAN, затем DEL только нашего префикса. FLUSHDB не используется.
+            $cursor = null;
+            do {
+                $keys = $redis->scan($cursor, self::key('*'), 100);
+                if ($keys) $redis->del($keys);
+            } while ($cursor !== 0);
+        } catch (\RedisException $e) { self::failure($e); }
     }
 }

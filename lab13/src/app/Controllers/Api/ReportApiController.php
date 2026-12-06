@@ -1,85 +1,74 @@
 <?php
-// app/Controllers/Api/ReportApiController.php — отчёты:
-//   GET  /api/reports/summary         сводка по проектам (быстрая, с кешем)
-//   POST /api/reports                 заказать отчёт в виде CSV-файла: строится в фоне, ответ приходит сразу (код 202)
-//   GET  /api/reports/{id}            узнать состояние заявки: queued, processing, done или failed
-//   GET  /api/reports/{id}/download   скачать готовый файл
-
 declare(strict_types=1);
-
 namespace App\Controllers\Api;
 
-use App\Core\Cache;
-use App\Jobs\Jobs;
-use App\Models\ReportRepository;
-use App\Models\ReportRequestRepository;
+use App\Core\Auth;
+use App\Core\Queue;
+use App\Jobs\ReportJob;
+use App\Models\{ReportRepository, ReportRequestRepository};
 
 final class ReportApiController
 {
-    private ReportRepository $reports;
-    private ReportRequestRepository $requests;
-
-    public function __construct()
-    {
-        $this->reports = new ReportRepository();
-        $this->requests = new ReportRequestRepository();
-    }
-
-    // GET /api/reports/summary — сводка по проектам (доступна любому вошедшему участнику)
     public function summary(): void
     {
-        $data = Cache::remember('report:summary', 120, fn(): array => $this->reports->summary());
-        json_response($data);
+        json_response((new ReportRepository())->summary());
     }
 
-    // POST /api/reports — заказать отчёт. Построение занимает время, поэтому ответ приходит сразу (код 202 Accepted:
-    // «запрос принят, но ещё не выполнен»), а файл строит воркер. Клиент периодически спрашивает GET /api/reports/{id}.
-    public function create(): void
+    public function store(): void
     {
-        $user = require_auth();
-
-        $report = $this->requests->create($user['id']);                  // заявка со статусом queued
-        $jobId = Jobs::dispatch('report', ['report_id' => $report['id']]);
-        if ($jobId === null) {                                           // очередь недоступна: заявка не будет выполнена, честно говорим об этом
-            $this->requests->markFailed($report['id'], 'Очередь недоступна');
-            json_error('Очередь недоступна, отчёт не поставлен в обработку', 503);
+        $user = Auth::user();
+        $reports = new ReportRequestRepository();
+        $id = $reports->create($user['id']);
+        $payload = ['report_id' => $id];
+        $sync = strtolower($_SERVER['HTTP_X_QUEUE_MODE'] ?? '') === 'sync';
+        try {
+            $jobId = $sync ? bin2hex(random_bytes(8)) : (new Queue())->push('report', $payload);
+        } catch (\Throwable $error) {
+            $reports->fail($id);
+            throw $error;
         }
-        header('Location: /api/reports/' . $report['id']);               // где смотреть состояние заявки
-        $report['status'] = $this->requests->find($report['id'])['status'];   // в режиме sync отчёт к этому моменту уже готов
-        json_response($report, 202);
+        header('Location: /api/reports/' . $id);
+        header('X-Job-Id: ' . $jobId);
+        if ($sync) {
+            (new ReportJob())->handle($payload, $jobId);
+            json_response($this->find((string) $id), 200);
+        }
+        json_response(['id' => $id, 'status' => 'queued'], 202);
     }
 
-    // GET /api/reports/5 — состояние заявки. Видеть её может автор или руководитель.
+    private function find(string $id): array
+    {
+        $user = Auth::user();
+        $row = (new ReportRequestRepository())->find(record_id($id));
+        if (!$row) {
+            json_error('Запись не найдена', 404);
+        }
+        if ((int) $row['requester_id'] !== $user['id'] && $user['role'] !== 'manager') {
+            json_error('Нет доступа к отчёту', 403);
+        }
+        $row['id'] = (int) $row['id'];
+        $row['requester_id'] = (int) $row['requester_id'];
+        $row['download_url'] = $row['status'] === 'done' ? '/api/reports/' . $id . '/download' : null;
+        return $row;
+    }
+
     public function show(string $id): void
     {
-        $user = require_auth();
-        $report = $this->requests->find((int) $id);
-        if ($report === null) {
-            json_error('Заявка на отчёт не найдена', 404);
-        }
-        if ($report['user_id'] !== $user['id'] && $user['role'] !== 'manager') {
-            json_error('Недостаточно прав для этого действия', 403);     // чужие отчёты смотреть нельзя
-        }
-        json_response($report);
+        json_response($this->find($id));
     }
 
-    // GET /api/reports/5/download — скачать готовый CSV-файл (ГОТОВО)
     public function download(string $id): void
     {
-        $user = require_auth();
-        $report = $this->requests->find((int) $id);
-        if ($report === null) {
-            json_error('Заявка на отчёт не найдена', 404);
-        }
-        if ($report['user_id'] !== $user['id'] && $user['role'] !== 'manager') {
-            json_error('Недостаточно прав для этого действия', 403);
-        }
+        $report = $this->find($id);
         if ($report['status'] !== 'done') {
-            json_error('Отчёт ещё не готов (статус: ' . $report['status'] . ')', 409);   // 409: запрос не подходит к текущему состоянию
+            json_error('Отчёт ещё не готов', 409);
+        }
+        $path = BASE_PATH . '/storage/reports/' . basename($report['path']);
+        if (!is_file($path)) {
+            throw new \RuntimeException('Файл готового отчёта отсутствует');
         }
         header('Content-Type: text/csv; charset=utf-8');
-        header('Content-Disposition: attachment; filename="' . $report['file_name'] . '"');
-        readfile(BASE_PATH . '/storage/reports/' . $report['file_name']);
-        exit;
+        header('Content-Disposition: attachment; filename="report-' . $report['id'] . '.csv"');
+        readfile($path);
     }
 }

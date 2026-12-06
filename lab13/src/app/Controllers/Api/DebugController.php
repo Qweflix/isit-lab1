@@ -7,6 +7,8 @@ declare(strict_types=1);
 
 namespace App\Controllers\Api;
 
+use App\Core\Auth;
+
 final class DebugController
 {
     public function error(): void
@@ -14,6 +16,7 @@ final class DebugController
         if (!config('debug')) {
             json_error('Адрес не найден', 404);
         }
+        Auth::requireRole('manager');
         throw new \RuntimeException('Учебная ошибка: проверка записи в журнал');
     }
 }
