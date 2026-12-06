@@ -16,6 +16,7 @@ final class Events
         'category_updated' => 'data',
         'category_deleted' => 'data',
         'server_error' => 'system',
+        'search' => 'search',
     ];
 
     private const SECRET_KEYS = [

@@ -104,7 +104,7 @@ CREATE TABLE events (
     id BIGSERIAL PRIMARY KEY,
     occurred_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     type VARCHAR(40) NOT NULL,
-    category VARCHAR(20) NOT NULL CHECK (category IN ('auth', 'data', 'system')),
+    category VARCHAR(20) NOT NULL CHECK (category IN ('auth', 'data', 'system', 'search')),
     user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     entity_type VARCHAR(30),
     entity_id INTEGER,

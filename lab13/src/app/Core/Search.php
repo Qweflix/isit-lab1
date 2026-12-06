@@ -11,15 +11,6 @@ final class Search
         return config('search')['index'];
     }
 
-
-
-
-
-
-
-
-
-
     public static function request(string $method, string $path, array|string|null $body = null, array $query = []): array
     {
         $c = config('search');
@@ -53,7 +44,6 @@ final class Search
         return ['status' => $status, 'json' => json_decode($text, true)];
     }
 
-
     public static function ping(): bool
     {
         try {
@@ -64,7 +54,6 @@ final class Search
         }
     }
 
-
     public static function version(): string
     {
         try {
@@ -73,12 +62,6 @@ final class Search
             return '?';
         }
     }
-
-
-
-
-
-
 
     public static function mapping(): array
     {
@@ -107,7 +90,6 @@ final class Search
         ];
     }
 
-
     public static function createIndex(string $name): void
     {
         $r = self::request('PUT', '/' . $name, self::mapping());
@@ -115,8 +97,6 @@ final class Search
             throw new \RuntimeException('Не удалось создать индекс «' . $name . '»: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
     }
-
-
 
     public static function bulk(array $docs, string $index): void
     {
@@ -138,7 +118,6 @@ final class Search
             throw new \RuntimeException('Пакетная загрузка не удалась: ' . $reason, 502);
         }
     }
-
 
     public static function withIndexLock(callable $action): mixed
     {
@@ -218,10 +197,6 @@ final class Search
         return $response['json'];
     }
 
-
-
-
-
     public static function document(array $row): array
     {
         return [
@@ -240,7 +215,6 @@ final class Search
     private const SELECT = 'SELECT t.id, t.category_id, t.title, t.description, t.status, t.priority, t.due_date, t.created_at, p.title AS category_title
                             FROM tickets t JOIN categories p ON p.id = t.category_id';
 
-
     public static function ticketDocument(int $ticketId): ?array
     {
         $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.id = :id');
@@ -249,7 +223,6 @@ final class Search
         return $row ? self::document($row) : null;
     }
 
-
     public static function categoryDocuments(int $categoryId): array
     {
         $stmt = Database::connection()->prepare(self::SELECT . ' WHERE t.category_id = :id ORDER BY t.id');
@@ -257,61 +230,107 @@ final class Search
         return array_map([self::class, 'document'], $stmt->fetchAll());
     }
 
-
-
     public static function indexDocument(array $doc): void
     {
         // PUT /tickets/_doc/5: документ с номером 5. require_alias — «работай только через псевдоним»: если индекса ещё нет, это ошибка,
         // а не молчаливое создание индекса со случайной структурой. refresh=wait_for — дождаться, пока документ станет виден поиску.
         $r = self::request('PUT', '/' . self::alias() . '/_doc/' . $doc['id'], $doc, ['refresh' => 'wait_for', 'require_alias' => 'true']);
-        if (!in_array($r['status'], [200, 201], true)) {       // 201 — документ создан, 200 — заменён
+        if (!in_array($r['status'], [200, 201], true)) {
             throw new \RuntimeException('Не удалось проиндексировать заявку №' . $doc['id'] . ': ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
     }
 
-
     public static function deleteDocument(int $ticketId): void
     {
         $r = self::request('DELETE', '/' . self::alias() . '/_doc/' . $ticketId, null, ['refresh' => 'wait_for']);
-        if ($r['status'] !== 200 && ($r['status'] !== 404 || ($r['json']['result'] ?? null) !== 'not_found')) {       // 404 — документа не было: цель достигнута
+        if ($r['status'] !== 200 && ($r['status'] !== 404 || ($r['json']['result'] ?? null) !== 'not_found')) {
             throw new \RuntimeException('Не удалось удалить заявку №' . $ticketId . ' из поиска: ' . ($r['json']['error']['reason'] ?? 'код ' . $r['status']), 502);
         }
     }
 
-
-
-
-
-
-
-    public static function search(string $q, string $status = '', ?int $categoryId = null, int $limit = 10, int $offset = 0): array
+    public static function search(string $q, string $status = '', ?int $categoryId = null, int $limit = 10, int $offset = 0, string $priority = ''): array
     {
+        $filter = [];
+        if ($status !== '') {
+            $filter[] = ['term' => ['status' => $status]];
+        }
+        if ($categoryId !== null) {
+            $filter[] = ['term' => ['category_id' => $categoryId]];
+        }
 
+        if ($priority !== '') {
+            $filter[] = ['term' => ['priority' => $priority]];
+        }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-        throw new \RuntimeException('Запрос поиска не написан (TODO 4.1)', 501);
+        $body = [
+            'from'             => $offset,
+            'size'             => $limit,
+            'track_total_hits' => true,
+            'query' => ['bool' => [
+                'must' => [[
+                    'multi_match' => [
+                        'query'     => $q,
+                        'fields'    => ['title^3', 'category_title^2', 'description'],
+                        'fuzziness' => 'AUTO',
+                    ],
+                ]],
+                'filter' => $filter,
+            ]],
+            'sort' => [['_score' => 'desc'], ['id' => 'asc']],
+            'highlight' => [
+                'encoder'   => 'html',
+                'pre_tags'  => ['<mark>'],
+                'post_tags' => ['</mark>'],
+                'fields'    => [
+                    'title'         => ['number_of_fragments' => 0],
+                    'category_title' => ['number_of_fragments' => 0],
+                    'description'   => ['number_of_fragments' => 1, 'fragment_size' => 150],
+                ],
+            ],
+        ];
+        $json = self::expectOk(self::request('POST', '/' . self::alias() . '/_search', $body));
+        return [
+            'total' => (int) $json['hits']['total']['value'],
+            'took' => (int) $json['took'],
+            'results' => array_map([self::class, 'formatHit'], $json['hits']['hits']),
+        ];
     }
 
+    public static function findInPostgres(string $q, string $status = '', ?int $categoryId = null, int $limit = 10, int $offset = 0, string $priority = ''): array
+    {
+        $started = hrtime(true);
+        // ILIKE ищет буквальную подстроку. Экранируем управляющие символы шаблона.
+        $params = ['q' => '%' . strtr($q, ['!' => '!!', '%' => '!%', '_' => '!_']) . '%'];
+        $where = ["t.title ILIKE :q ESCAPE '!'"];
+        foreach (['status' => $status, 'category_id' => $categoryId, 'priority' => $priority] as $field => $value) {
+            if ($value !== null && $value !== '') {
+                $where[] = "t.$field = :$field";
+                $params[$field] = $value;
+            }
+        }
+        $where = ' WHERE ' . implode(' AND ', $where);
+        $pdo = Database::connection();
+        $count = $pdo->prepare('SELECT count(*) FROM tickets t' . $where);
+        $count->execute($params);
+        $rows = $pdo->prepare(self::SELECT . $where . ' ORDER BY t.id LIMIT :limit OFFSET :offset');
+        foreach ($params as $key => $value) {
+            $rows->bindValue($key, $value);
+        }
+        $rows->bindValue('limit', $limit, \PDO::PARAM_INT);
+        $rows->bindValue('offset', $offset, \PDO::PARAM_INT);
+        $rows->execute();
 
+        return [
+            'total' => (int) $count->fetchColumn(),
+            'took' => (int) round((hrtime(true) - $started) / 1e6),
+            'results' => array_map(
+                static fn(array $row): array => self::formatHit(['_source' => self::document($row)]),
+                $rows->fetchAll()
+            ),
+        ];
+    }
+
+    // Один найденный документ в виде, удобном клиенту: поля заявки, оценка релевантности и подсвеченные фрагменты.
     public static function formatHit(array $hit): array
     {
         $doc = $hit['_source'];

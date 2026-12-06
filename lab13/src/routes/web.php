@@ -1,5 +1,5 @@
 <?php
-use App\Controllers\Api\{AuthController, TicketApiController, CategoryApiController, StaffApiController, ReportApiController, NotificationApiController, DebugController, EventApiController};
+use App\Controllers\Api\{AuthController, TicketApiController, CategoryApiController, StaffApiController, ReportApiController, NotificationApiController, DebugController, EventApiController, SearchApiController};
 use App\Controllers\HomeController;
 $router->get('/', [HomeController::class,'index']);
 $router->post('/api/auth/login', [AuthController::class,'login']);
@@ -22,3 +22,5 @@ $router->get('/api/reports/{id}/download', [ReportApiController::class, 'downloa
 $router->get('/api/notifications', [NotificationApiController::class, 'index']);
 $router->get('/api/events', [EventApiController::class, 'index']);
 $router->get('/api/debug/error', [DebugController::class, 'error']);
+
+$router->get('/api/search', [SearchApiController::class, 'index']);

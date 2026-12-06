@@ -23,8 +23,7 @@ if (!config('search')['enabled']) {
 }
 if (!Search::ping()) {
     echo "OpenSearch не отвечает ($url).\n";
-    echo "Проверьте: docker compose ps (контейнер opensearch стартует 20–60 секунд), docker compose up -d, переменную OPENSEARCH_PORT,\n";
-    echo "а также, выполнено ли задание 1.1 (Search::request) и 1.2 (Search::ping) в app/Core/Search.php.\n";
+    echo "Проверьте: docker compose ps (контейнер opensearch стартует 20–60 секунд), docker compose up -d, переменную OPENSEARCH_PORT.\n";
     exit(1);
 }
 echo 'OpenSearch отвечает: версия ', Search::version(), " ($url)\n";
