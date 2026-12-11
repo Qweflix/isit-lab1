@@ -1,0 +1,349 @@
+{
+  "uid": "events-overview",
+  "title": "Журнал заявок · аналитика событий",
+  "description": "Активность пользователей системы учёта заявок",
+  "tags": [
+    "lab14",
+    "events"
+  ],
+  "timezone": "utc",
+  "editable": true,
+  "graphTooltip": 0,
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-30d/d",
+    "to": "now"
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "event_type",
+        "label": "Тип события",
+        "type": "custom",
+        "query": "login,logout,login_failed,ticket_created,ticket_updated,ticket_deleted,category_created,category_updated,category_deleted,server_error,search",
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "All",
+            "value": "$__all"
+          },
+          {
+            "selected": false,
+            "text": "login",
+            "value": "login"
+          },
+          {
+            "selected": false,
+            "text": "logout",
+            "value": "logout"
+          },
+          {
+            "selected": false,
+            "text": "login_failed",
+            "value": "login_failed"
+          },
+          {
+            "selected": false,
+            "text": "ticket_created",
+            "value": "ticket_created"
+          },
+          {
+            "selected": false,
+            "text": "ticket_updated",
+            "value": "ticket_updated"
+          },
+          {
+            "selected": false,
+            "text": "ticket_deleted",
+            "value": "ticket_deleted"
+          },
+          {
+            "selected": false,
+            "text": "category_created",
+            "value": "category_created"
+          },
+          {
+            "selected": false,
+            "text": "category_updated",
+            "value": "category_updated"
+          },
+          {
+            "selected": false,
+            "text": "category_deleted",
+            "value": "category_deleted"
+          },
+          {
+            "selected": false,
+            "text": "server_error",
+            "value": "server_error"
+          },
+          {
+            "selected": false,
+            "text": "search",
+            "value": "search"
+          }
+        ]
+      }
+    ]
+  },
+  "annotations": {
+    "list": []
+  },
+  "links": [],
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "События по дням",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT toStartOfDay(occurred_at) AS time, count() AS \"События\" FROM events WHERE $__timeFilter(occurred_at) AND type IN (${event_type:sqlstring}) GROUP BY time ORDER BY time"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 12,
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "События по типам",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 7,
+        "w": 14,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT type AS \"Тип\", count() AS \"События\" FROM events WHERE $__timeFilter(occurred_at) GROUP BY type ORDER BY count() DESC, type"
+        }
+      ],
+      "options": {
+        "xTickLabelRotation": -25,
+        "showValue": "never",
+        "groupWidth": 0.8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "type": "piechart",
+      "title": "Распределение по категориям",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 7,
+        "w": 10,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT category, count() AS total FROM events WHERE $__timeFilter(occurred_at) GROUP BY category ORDER BY total DESC"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "values": true,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/^total$/"
+        },
+        "legend": {
+          "displayMode": "list",
+          "placement": "right",
+          "showLegend": true,
+          "values": [
+            "percent"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "type": "table",
+      "title": "Самые активные участники",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT user_name AS \"Участник\", user_role AS \"Роль\", count() AS \"Действия\" FROM events WHERE $__timeFilter(occurred_at) AND user_id != 0 GROUP BY user_id, user_name, user_role ORDER BY count() DESC, user_id LIMIT 5"
+        }
+      ],
+      "options": {},
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "Доля ошибок сервера по дням",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 6
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT toStartOfDay(occurred_at) AS time, round(100.0 * countIf(type = 'server_error') / count(), 2) AS \"Ошибки\" FROM events WHERE $__timeFilter(occurred_at) GROUP BY time ORDER BY time"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "unit": "percent",
+          "custom": {
+            "fillOpacity": 12,
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "type": "table",
+      "title": "Поиски без результата",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse-events"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 20,
+        "w": 24,
+        "h": 7
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse-events"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT lowerUTF8(JSONExtractString(details, 'q')) AS \"Запрос\", count() AS \"Пустых выдач\" FROM events WHERE $__timeFilter(occurred_at) AND type = 'search' AND JSONExtractBool(details, 'synthetic') AND JSONHas(details, 'found') AND JSONExtractUInt(details, 'found') = 0 GROUP BY \"Запрос\" ORDER BY count() DESC, \"Запрос\" LIMIT 10"
+        }
+      ],
+      "options": {},
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "description": "Только синтетические запросы из демонстрационного набора."
+    }
+  ]
+}
