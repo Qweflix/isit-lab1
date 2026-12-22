@@ -14,9 +14,9 @@ const statusFilter = document.getElementById('status-filter');
 const searchInput = document.getElementById('search-input');
 
 // Подписи для статусов, приоритетов и ролей (на сервере хранятся английские слова)
-const STATUS_NAMES = { new: 'Новая', in_progress: 'В работе', done: 'Выполнена' };
+const STATUS_NAMES = { new: 'Новая', in_progress: 'В работе', done: 'Решена' };
 const PRIORITY_NAMES = { low: 'Низкий', medium: 'Средний', high: 'Высокий' };
-const ROLE_NAMES = { manager: 'Руководитель', developer: 'Разработчик', tester: 'Тестировщик' };
+const ROLE_NAMES = { manager: 'Руководитель', developer: 'Специалист поддержки', tester: 'Специалист по проверке' };
 
 // Какой блок с ошибкой на странице соответствует полю, которое сервер назвал в ответе 422
 const ERROR_IDS = { title: 'title', project_id: 'project', due_date: 'date' };
@@ -138,13 +138,11 @@ function renderTasks(tasks) {
     // Кнопки в последнем столбце
     let actions = '';
     if (task.status !== 'done') {
-      actions += `<button class="done-button" data-id="${task.id}">Выполнена</button> `;
+      actions += `<button class="done-button" data-id="${task.id}">Решена</button> `;
     } else {
-      actions += '<span class="done-mark">✓ готово</span> ';
+      actions += '<span class="done-mark">✓ решена</span> ';
     }
-    // TODO 5.1  Кнопка «Резюме». Добавьте в строку таблицы кнопку, которая запросит у сервера резюме задачи (AI):
-    //             actions += `<button class="ai-button" data-id="${task.id}" title="Краткое резюме задачи от AI">Резюме</button> `;
-    //           Ниже, после вывода таблицы, на кнопки нужно повесить обработчик onSummaryClick (его вы напишете в части 5.1 «продолжение»).
+    actions += `<button class="ai-button" data-id="${task.id}" title="Краткое резюме заявки от AI">Резюме</button> `;
     if (user && user.role === 'manager') {          // кнопку «Удалить» видит только руководитель
       actions += `<button class="danger delete-button" data-id="${task.id}">Удалить</button>`;
     }
@@ -173,11 +171,9 @@ function renderTasks(tasks) {
   for (let i = 0; i < deleteButtons.length; i++) {
     deleteButtons[i].addEventListener('click', onDeleteClick);
   }
-  // TODO 5.1  (продолжение)  Повесьте обработчик на кнопки «Резюме» (так же, как выше для кнопок «Выполнена» и «Удалить»):
-  //             const aiButtons = document.querySelectorAll('.ai-button');
-  //             for (let i = 0; i < aiButtons.length; i++) {
-  //               aiButtons[i].addEventListener('click', onSummaryClick);
-  //             }
+  for (const button of taskBody.querySelectorAll('.ai-button')) {
+    button.addEventListener('click', onSummaryClick);
+  }
 }
 
 // ============================================================
@@ -207,7 +203,7 @@ async function refreshList() {
     }
     renderTasks(tasks);
     if (tasks.length === 0) {
-      showMessage('Задачи не найдены. Измените фильтры или создайте новую задачу.', false);
+      showMessage('Заявки не найдены. Измените фильтры или создайте новую заявку.', false);
     } else {
       hideMessage();
     }
@@ -311,14 +307,14 @@ async function onTaskSubmit(event) {
         setError('form', error.message);
       }
     } else {
-      setError('form', describeError(error, 'Не удалось создать задачу'));
+      setError('form', describeError(error, 'Не удалось создать заявку'));
     }
   } finally {
     button.disabled = false;
   }
 }
 
-// --- Отметить задачу выполненной ---
+// --- Отметить заявку выполненной ---
 async function onDoneClick(event) {
   const id = event.target.dataset.id;               // номер задачи из атрибута data-id
   event.target.disabled = true;
@@ -326,7 +322,7 @@ async function onDoneClick(event) {
     await updateTask(id, { status: 'done' });       // PATCH: меняем только статус
     await refreshList();
   } catch (error) {
-    showMessage(describeError(error, 'Не удалось изменить задачу'), true);
+    showMessage(describeError(error, 'Не удалось изменить заявку'), true);
   }
 }
 
@@ -334,7 +330,7 @@ async function onDoneClick(event) {
 async function onDeleteClick(event) {
   const id = event.target.dataset.id;
 
-  if (!confirm('Удалить задачу №' + id + '?')) {
+  if (!confirm('Удалить заявку №' + id + '?')) {
     return;                                         // пользователь нажал «Отмена»
   }
 
@@ -433,30 +429,23 @@ function describeAiError(error) {
   return describeError(error, 'Запрос к AI не удался');
 }
 
-// TODO 5.1  (продолжение)  Обработчик кнопки «Резюме». Напишите функцию onSummaryClick(event):
-//             1) button = event.target; номер задачи: button.dataset.id (он лежит в атрибуте data-id);
-//             2) на время запроса выключите кнопку (button.disabled = true) и поменяйте надпись (button.textContent = '…');
-//             3) в try: data = await summarizeTask(id) (функция уже есть в api.js) и покажите ответ:
-//                showAiBox('Резюме задачи #' + id + ' · модель: ' + data.model, data.summary, []);
-//             4) в catch: showAiBox('Резюме задачи #' + id, describeAiError(error), []);  — понятное сообщение, а не «упало»;
-//             5) в finally верните кнопку: button.disabled = false; button.textContent = 'Резюме';
-//           Подсказка:
-//              async function onSummaryClick(event) {
-//                const button = event.target;
-//                const id = button.dataset.id;
-//                button.disabled = true;
-//                button.textContent = '…';
-//                try {
-//                  const data = await summarizeTask(id);
-//                  showAiBox('Резюме задачи #' + id + ' · модель: ' + data.model, data.summary, []);
-//                } catch (error) {
-//                  showAiBox('Резюме задачи #' + id, describeAiError(error), []);
-//                } finally {
-//                  button.disabled = false;
-//                  button.textContent = 'Резюме';
-//                }
-//              }
-//           ✔ Проверка: нажмите «Резюме» у любой задачи: над таблицей появился блок с резюме; при выключенном сервере: понятная ошибка.
+async function onSummaryClick(event) {
+  const button = event.currentTarget;
+  const id = button.dataset.id;
+  const title = 'Резюме заявки №' + id;
+  button.disabled = true;
+  button.textContent = '…';
+  try {
+    const data = await summarizeTask(id);
+    showAiBox(title + ' · модель: ' + data.model + (data.cached ? ' · из кеша' : ''), data.summary, []);
+  } catch (error) {
+    showAiBox(title, describeAiError(error), []);
+  } finally {
+    button.disabled = false;
+    button.textContent = 'Резюме';
+  }
+  document.getElementById('ai-box').scrollIntoView({ block: 'nearest' });
+}
 
 // Вопрос помощнику: поиск задач + ответ модели (ГОТОВО)
 async function onAskSubmit(event) {
@@ -473,7 +462,7 @@ async function onAskSubmit(event) {
   try {
     const data = await askAssistant(question);
     showAiBox('Вопрос: ' + data.question + ' · модель: ' + data.model + (data.cached ? ' · из кеша' : ''), data.answer, data.sources);
-    info.textContent = 'Источники (найденные задачи) перечислены под ответом.';
+    info.textContent = 'Источники (найденные заявки) перечислены под ответом.';
   } catch (error) {
     info.textContent = describeAiError(error);
   } finally {

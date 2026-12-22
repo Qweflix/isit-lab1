@@ -172,3 +172,20 @@ td button {
 /* AI-помощник (лабораторная работа №15) */
 #ai-text { white-space: pre-wrap; margin: 6px 0; }
 .ai-button { background: #f3ecff; border-color: #c9b3ef; }
+
+/* Список обращений и ответ помощника */
+#main-screen .container { max-width: 1160px; }
+.topbar strong { color: #174875; }
+.table-wrap { overflow-x: auto; }
+#task-table { min-width: 910px; }
+#task-table button { font-size: 14px; padding: 7px 10px; margin: 2px 0; }
+#task-table td:last-child { min-width: 260px; }
+#task-table td:nth-child(2), #ai-text { overflow-wrap: anywhere; }
+#task-table td:nth-child(2) { max-width: 280px; }
+#task-table tbody tr:hover { background: #f4f8fc; }
+#ai-box { border-left: 4px solid #7353aa; line-height: 1.5; }
+#ai-title { margin: 0; font-weight: bold; color: #573d86; }
+#ai-form h2 { margin-top: 0; }
+@media (max-width: 640px) {
+  .toolbar, .topbar { flex-direction: column; align-items: stretch; gap: 8px; }
+}

@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Система управления задачами</title>
+  <title>Helpdesk · Учёт заявок пользователей</title>
   <link rel="stylesheet" href="css/styles.css">
 </head>
 <body>
 
-  <!-- ===== Экран 1. Вход в систему ===== -->
+  <!-- ===== Экран 1. Вход в Helpdesk ===== -->
   <div id="login-screen" class="container" style="max-width: 400px;">
     <form id="login-form" class="card" novalidate>
-      <h1>Вход в систему</h1>
+      <h1>Вход в Helpdesk</h1>
 
       <label for="login-email">Email</label>
       <input id="login-email" type="text" value="anna@example.com" autocomplete="username">
@@ -27,16 +27,16 @@
       <p class="hint">
         Тестовые участники (пароль у всех <code>123456</code>):<br>
         <code>anna@example.com</code> — руководитель,<br>
-        <code>igor@example.com</code> — разработчик,<br>
-        <code>maria@example.com</code> — тестировщик.
+        <code>igor@example.com</code> — специалист поддержки,<br>
+        <code>maria@example.com</code> — специалист по проверке.
       </p>
     </form>
   </div>
 
-  <!-- ===== Экран 2. Список задач ===== -->
+  <!-- ===== Экран 2. Список заявок ===== -->
   <div id="main-screen" hidden>
     <div class="topbar">
-      <strong>Задачи команды</strong>
+      <strong>Helpdesk · Техническая поддержка</strong>
       <span>
         <span id="user-name"></span>
         <span id="user-role" class="badge"></span>
@@ -48,9 +48,9 @@
 
       <!-- Форма создания задачи -->
       <form id="task-form" class="card" novalidate>
-        <h2>Новая задача</h2>
+        <h2>Новая заявка</h2>
 
-        <label for="task-title">Название</label>
+        <label for="task-title">Тема</label>
         <input id="task-title" type="text">
         <div class="error" id="error-title"></div>
 
@@ -73,12 +73,12 @@
         <div class="error" id="error-date"></div>
 
         <div class="error" id="error-form"></div>
-        <button type="submit" id="task-button" class="primary">Создать задачу</button>
+        <button type="submit" id="task-button" class="primary">Создать заявку</button>
       </form>
 
       <!-- Полнотекстовый поиск (лабораторная работа №13): результаты выводит функция renderSearchResults() из app.js -->
       <form id="search-form" class="card" novalidate>
-        <h2>Поиск по задачам</h2>
+        <h2>Поиск по заявкам</h2>
         <div class="toolbar">
           <input id="fts-input" type="text" placeholder="Например: форма, «форсма» (с опечаткой) или название проекта">
           <button type="submit" class="primary">Найти</button>
@@ -94,25 +94,25 @@
           <input id="ai-input" type="text" maxlength="300" placeholder="Например: что с формой обратной связи?">
           <button type="submit" id="ai-button" class="primary">Спросить</button>
         </div>
-        <div id="ai-info" class="hint">Помощник находит нужные задачи и отвечает по ним. Это подсказка, а не истина: проверяйте по источникам.</div>
+        <div id="ai-info" class="hint">Помощник находит нужные заявки и отвечает по ним. Это подсказка, а не истина: проверяйте по источникам.</div>
       </form>
       <!-- Сюда выводятся резюме задачи (кнопка «Резюме» в таблице) и ответ помощника -->
-      <div id="ai-box" class="card" hidden>
+      <div id="ai-box" aria-live="polite" class="card" hidden>
         <div id="ai-title" class="hint"></div>
         <p id="ai-text"></p>
         <ul id="ai-sources" class="search-results"></ul>
       </div>
 
       <!-- Фильтры -->
-      <h2>Список задач</h2>
+      <h2>Список заявок</h2>
       <div class="toolbar">
         <select id="status-filter">
           <option value="">Все статусы</option>
           <option value="new">Новая</option>
           <option value="in_progress">В работе</option>
-          <option value="done">Выполнена</option>
+          <option value="done">Решена</option>
         </select>
-        <input id="search-input" type="text" placeholder="Поиск по названию...">
+        <input id="search-input" type="text" placeholder="Поиск по теме...">
         <button id="refresh-button">Обновить</button>
       </div>
 
@@ -120,20 +120,22 @@
       <div id="message" class="message" hidden></div>
 
       <!-- Таблицу заполняет JavaScript -->
+      <div class="table-wrap">
       <table id="task-table">
         <thead>
           <tr>
             <th>№</th>
-            <th>Название</th>
+            <th>Тема</th>
             <th>Проект</th>
             <th>Статус</th>
             <th>Приоритет</th>
             <th>Срок</th>
-            <th></th>
+            <th>Действия</th>
           </tr>
         </thead>
         <tbody id="task-body"></tbody>
       </table>
+      </div>
     </div>
   </div>
 
