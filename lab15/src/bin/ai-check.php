@@ -74,8 +74,7 @@ $adapters = [
     'OpenAI-совместимый API'  => fn(string $key = 'test-key', int $timeout = 5) => new OpenAiClient($url . '/v1', $key, 'stub-model', $timeout, 2),
 ];
 foreach ($adapters as $title => $make) {
-    $todo = $title === 'Claude API' ? '1.1' : '1.2';
-    echo "\n$title (разбор ответа: TODO $todo)\n";
+    echo "\n$title (разбор ответа)\n";
 
     [$r, $e] = attempt(fn() => $make()->complete('правила', 'привет, мир'));
     check('успешный ответ: текст и токены разобраны', $r !== null && str_starts_with($r['text'], 'Ответ заглушки: привет') && ($r['input_tokens'] ?? 0) > 0, $e ? $e->getMessage() : json_encode($r, JSON_UNESCAPED_UNICODE));
@@ -98,7 +97,7 @@ foreach ($adapters as $title => $make) {
     [, $e] = attempt(fn() => $make('test-key', 1)->complete('правила', 'медленно [[stub:slow]]'));
     check('таймаут: ошибка без кода ответа (0), повторить имеет смысл', $e !== null && $e->getCode() === 0 && $e->retryable, $e ? 'код ' . $e->getCode() : 'ошибки нет');
 
-    echo "повторы (TODO 2.2)\n";
+    echo "повторы\n";
     $marker = '[[stub:fail=2:' . bin2hex(random_bytes(3)) . ']]';              // имя в метке: у каждой проверки свой счётчик сбоев
     [$r, $e] = attempt(fn() => AiService::callWithRetry($make(), 'правила', "нестабильный $marker", []));
     check('«нестабильный» запрос (два сбоя подряд) получился с третьей попытки', $r !== null && ($r['attempts'] ?? 0) === 3, $e ? 'ошибка: ' . $e->getMessage() : 'попыток: ' . ($r['attempts'] ?? '?'));

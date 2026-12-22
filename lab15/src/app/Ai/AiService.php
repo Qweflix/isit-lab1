@@ -2,9 +2,9 @@
 // app/Ai/AiService.php — работа с AI-сервисом: всё, что нужно между «хочу спросить модель» и «получил ответ».
 //
 // Метод ask() делает пять вещей по порядку:
-//   1. ищет готовый ответ на такой же запрос в кеше Redis (TODO 2.3): повторный запрос не стоит ни времени, ни денег;
-//   2. если готового ответа нет, проверяет, не слишком ли часто участник обращается к модели (лимит запросов, TODO 2.4);
-//   3. спрашивает модель; если сервис ответил ошибкой, которую имеет смысл повторить, ждёт и пробует снова (TODO 2.2);
+//   1. ищет готовый ответ на такой же запрос в кеше Redis: повторный запрос не стоит ни времени, ни денег;
+//   2. если готового ответа нет, проверяет, не слишком ли часто участник обращается к модели (лимит запросов);
+//   3. спрашивает модель; если сервис ответил ошибкой, которую имеет смысл повторить, ждёт и пробует снова;
 //   4. сохраняет ответ в кеш;
 //   5. записывает в журнал событий факт запроса (ГОТОВО): сколько занял, чем кончился. Текст запроса и ответа, ключ в журнал не попадают.
 // Сам сервис выбирается в client() по настройке AI_MODE (mock, anthropic или openai).
@@ -78,43 +78,31 @@ final class AiService
                     'input_tokens' => $result['input_tokens'] ?? null, 'output_tokens' => $result['output_tokens'] ?? null];
         } catch (AiException $e) {
             $limited = str_starts_with($e->getMessage(), self::LIMIT_MESSAGE);
-            self::log($meta + ['attempts' => $e->attempts, 'http_status' => $e->getCode(), 'error' => AiGuard::redact(mb_substr($e->getMessage(), 0, 200))],
+            self::log($meta + ['attempts' => $e->attempts, 'http_status' => $e->getCode(), 'error' => mb_substr(AiGuard::redact($e->getMessage()), 0, 200)],
                 $limited ? 'rate_limited' : 'error', $started, $options);
             throw $e;
         }
     }
 
-    // Спрашивает модель с повторами (TODO 2.2). Возвращает ответ адаптера и число попыток: ['text' => ..., 'attempts' => 2].
+    // Спрашивает модель с повторами. Возвращает ответ адаптера и число попыток: ['text' => ..., 'attempts' => 2].
     public static function callWithRetry(AiClient $client, string $system, string $user, array $options): array
     {
-        // TODO 2.2  Повторы. Внешний сервис иногда отвечает ошибкой не по вашей вине (слишком много запросов, сбой, перегрузка).
-        //           Такой запрос имеет смысл повторить через паузу. Метод должен спросить модель до config('ai')['max_attempts'] раз:
-        //             1) в цикле вызывайте $client->complete($system, $user, $options); при успехе верните ответ и добавьте число попыток:
-        //                $client->complete(...) + ['attempts' => $attempt];
-        //             2) ошибка AiException: запишите номер попытки ($e->attempts = $attempt);
-        //                если $e->retryable === false (неверный ключ, плохой запрос) или попытки кончились, бросьте её дальше (throw $e);
-        //             3) иначе подождите и повторите. Пауза растёт вдвое: $pauseMs = config('ai')['backoff_ms'] * (2 ** ($attempt - 1));
-        //                если сервис прислал $e->retryAfter (секунд), подождите не меньше: max($pauseMs, min($e->retryAfter, 5) * 1000);
-        //                пауза: usleep($pauseMs * 1000).
-        //           Подсказка:
-        //              $max = max(1, (int) config('ai')['max_attempts']);
-        //              for ($attempt = 1; ; $attempt++) {
-        //                  try {
-        //                      return $client->complete($system, $user, $options) + ['attempts' => $attempt];
-        //                  } catch (AiException $e) {
-        //                      $e->attempts = $attempt;
-        //                      if (!$e->retryable || $attempt >= $max) {
-        //                          throw $e;
-        //                      }
-        //                      $pauseMs = (int) config('ai')['backoff_ms'] * (2 ** ($attempt - 1));
-        //                      if ($e->retryAfter !== null) {
-        //                          $pauseMs = max($pauseMs, min($e->retryAfter, 5) * 1000);
-        //                      }
-        //                      usleep($pauseMs * 1000);
-        //                  }
-        //              }
-        //           ✔ Проверка: php bin/ai-check.php --stub — «нестабильный» запрос получился с третьей попытки, неверный ключ не повторялся.
-        return $client->complete($system, $user, $options) + ['attempts' => 1];     // пока одна попытка: любая ошибка сразу уходит наверх
+        $max = max(1, (int) config('ai')['max_attempts']);
+        for ($attempt = 1; ; $attempt++) {
+            try {
+                return $client->complete($system, $user, $options) + ['attempts' => $attempt];
+            } catch (AiException $e) {
+                $e->attempts = $attempt;
+                if (!$e->retryable || $attempt >= $max) {
+                    throw $e;
+                }
+                $pauseMs = (int) config('ai')['backoff_ms'] * (2 ** ($attempt - 1));
+                if ($e->retryAfter !== null) {
+                    $pauseMs = max($pauseMs, min($e->retryAfter, 5) * 1000);
+                }
+                usleep($pauseMs * 1000);
+            }
+        }
     }
 
     // Ключ в Redis для готового ответа (ГОТОВО): зависит от сервиса, модели и всего текста запроса.
@@ -124,62 +112,43 @@ final class AiService
         return 'ai:cache:' . hash('sha256', $client->name() . "\n" . $client->model() . "\n" . $system . "\n" . $user);
     }
 
-    // Готовый ответ из кеша или null (TODO 2.3, часть 1). Кеш — Redis из лабораторной работы №10: класс Cache.
+    // Готовый ответ из кеша или null. Кеш — Redis из лабораторной работы №10: класс Cache.
     public static function cacheGet(string $key): ?array
     {
-        // TODO 2.3  Кеш ответов. За каждый запрос к модели обычно платят (и ждут секунды), поэтому одинаковый запрос не нужно отправлять дважды.
-        //           Часть 1 (этот метод): $cached = Cache::get($key); — массив или null;
-        //             запомните в self::$lastCache чем кончилась проверка: 'BYPASS', если Cache::redis() === null (кеша нет),
-        //             иначе 'HIT' (ответ нашёлся) или 'MISS' (не нашёлся); верните массив или null.
-        //           Подсказка:
-        //              $cached = Cache::get($key);
-        //              self::$lastCache = Cache::redis() === null ? 'BYPASS' : ($cached === null ? 'MISS' : 'HIT');
-        //              return is_array($cached) ? $cached : null;
-        //           ✔ Проверка: второй одинаковый запрос к API приходит с заголовком X-AI-Cache: HIT, а в журнале событий у него статус cached.
-        self::$lastCache = 'BYPASS';
-        return null;
+        $cached = Cache::get($key);
+        self::$lastCache = Cache::redis() === null ? 'BYPASS' : ($cached === null ? 'MISS' : 'HIT');
+        return is_array($cached) ? $cached : null;
     }
 
-    // Сохраняет ответ в кеш (TODO 2.3, часть 2).
+    // Сохраняет ответ в кеш.
     public static function cacheSet(string $key, array $value): void
     {
-        // TODO 2.3  (продолжение)  Часть 2 (этот метод): положите ответ в Redis с временем жизни:
-        //              Cache::set($key, $value, (int) config('ai')['cache_ttl']);
+        Cache::set($key, $value, (int) config('ai')['cache_ttl']);
     }
 
-    // Лимит запросов к AI на участника (TODO 2.4). За минуту разрешено config('ai')['rate_limit'] обращений к модели; лишние получают ответ 429.
+    // Лимит запросов к AI на участника. За минуту разрешено config('ai')['rate_limit'] обращений к модели; лишние получают ответ 429.
     // Ответы из кеша в лимит не входят: они бесплатны.
     public static function checkLimit(int $userId): void
     {
-        // TODO 2.4  Лимит запросов. Без него один участник (или ошибка в клиенте, которая шлёт запросы в цикле) сожжёт весь бюджет на AI.
-        //           Считаем запросы участника за текущую минуту простым счётчиком в Redis:
-        //             1) $limit = (int) config('ai')['rate_limit'], $window = (int) config('ai')['rate_window'];
-        //             2) ключ счётчика с номером минуты: $key = 'ai:rate:' . $userId . ':' . intdiv(time(), $window);
-        //             3) $redis = Queue::redis(); $count = (int) $redis->incr($key); — INCR увеличивает число на 1 (создаст ключ, если его нет);
-        //                при $count === 1 задайте время жизни: $redis->expire($key, $window); — через минуту счётчик исчезнет сам;
-        //             4) если $count > $limit, бросьте new AiException(self::LIMIT_MESSAGE . ': не больше ' . $limit . ' в минуту', 429, false, $window - time() % $window);
-        //             5) всё, что связано с Redis, оберните в try/catch (\RuntimeException): если Redis недоступен, запрос лучше пропустить.
-        //           (Только для проверок: при debug = true заголовок запроса «X-AI-Limit: 2» заменяет лимит на 2: $_SERVER['HTTP_X_AI_LIMIT'].)
-        //           Подсказка:
-        //              $limit = (int) config('ai')['rate_limit'];
-        //              if (config('debug') && ctype_digit($_SERVER['HTTP_X_AI_LIMIT'] ?? '')) {
-        //                  $limit = (int) $_SERVER['HTTP_X_AI_LIMIT'];
-        //              }
-        //              $window = (int) config('ai')['rate_window'];
-        //              try {
-        //                  $redis = Queue::redis();
-        //                  $key = 'ai:rate:' . $userId . ':' . intdiv(time(), $window);
-        //                  $count = (int) $redis->incr($key);
-        //                  if ($count === 1) {
-        //                      $redis->expire($key, $window);
-        //                  }
-        //              } catch (\RuntimeException $e) {
-        //                  return;
-        //              }
-        //              if ($count > $limit) {
-        //                  throw new AiException(self::LIMIT_MESSAGE . ': не больше ' . $limit . ' в минуту', 429, false, $window - time() % $window);
-        //              }
-        //           ✔ Проверка: POST /api/ai/describe с заголовком «X-AI-Limit: 2» три раза подряд: третий ответ 429 с заголовком Retry-After.
+        $limit = (int) config('ai')['rate_limit'];
+        if (config('debug') && ctype_digit($_SERVER['HTTP_X_AI_LIMIT'] ?? '')) {
+            $limit = (int) $_SERVER['HTTP_X_AI_LIMIT'];
+        }
+        $window = (int) config('ai')['rate_window'];
+        $now = time();
+        try {
+            $redis = Queue::redis();
+            $key = 'ai:rate:' . $userId . ':' . intdiv($now, $window);
+            $count = (int) $redis->incr($key);
+            if ($count === 1) {
+                $redis->expire($key, $window);
+            }
+        } catch (\RuntimeException | \RedisException $e) {
+            return;
+        }
+        if ($count > $limit) {
+            throw new AiException(self::LIMIT_MESSAGE . ': не больше ' . $limit . ' в минуту', 429, false, $window - $now % $window);
+        }
     }
 
     // Записывает в журнал событий факт AI-запроса (ГОТОВО). В журнал попадают только числа и статусы: длина запроса (в символах),
