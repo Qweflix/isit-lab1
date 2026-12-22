@@ -28,7 +28,6 @@ final class AnthropicClient implements AiClient
         return $this->model;
     }
 
-    // Отправка запроса (ГОТОВО). Разбор ответа вы пишете в parse() (TODO 1.1).
     public function complete(string $system, string $user, array $options = []): array
     {
         if ($this->key === '') {
@@ -53,28 +52,24 @@ final class AnthropicClient implements AiClient
     {
         $status = $response['status'];
         $data = json_decode($response['body'], true);
-
         if ($status >= 200 && $status < 300) {
             if (!is_array($data) || !is_array($data['content'] ?? null)) {
                 throw new AiException('AI-сервис вернул ответ в неожиданном формате', 502);
             }
             $text = '';
-            foreach ($data['content'] as $block) {                       // ответ состоит из блоков; нам нужны текстовые
-                if (($block['type'] ?? '') === 'text') {
-                    $text .= $block['text'] ?? '';
+            foreach ($data['content'] as $block) {
+                if (($block['type'] ?? '') === 'text' && is_string($block['text'] ?? null)) {
+                    $text .= $block['text'];
                 }
             }
-            return [
-                'text'          => $text,
-                'input_tokens'  => $data['usage']['input_tokens'] ?? null,
-                'output_tokens' => $data['usage']['output_tokens'] ?? null,
-            ];
+            if (trim($text) === '') {
+                throw new AiException('В ответе Claude нет текста', 502);
+            }
+            return ['text' => $text, 'input_tokens' => $data['usage']['input_tokens'] ?? null, 'output_tokens' => $data['usage']['output_tokens'] ?? null];
         }
-
-        // Ошибка: повторять имеет смысл только 429 (слишком часто), 5xx и 529 (сервис перегружен)
         $message = is_array($data) ? ($data['error']['message'] ?? 'HTTP ' . $status) : 'HTTP ' . $status;
         $retryable = $status === 429 || $status >= 500;
         $retryAfter = isset($response['headers']['retry-after']) ? (int) $response['headers']['retry-after'] : null;
-        throw new AiException($message, $status, $retryable, $retryAfter);
+        throw new AiException(is_string($message) ? $message : 'HTTP ' . $status, $status, $retryable, $retryAfter);
     }
 }

@@ -19,12 +19,14 @@ final class AiGuard
     public static function redact(string $text): string
     {
         $patterns = [
-            '/[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}/u' => '[email]',          // адрес почты
-            '/\bBearer\s+[A-Za-z0-9_\-]+(?:\.[A-Za-z0-9_\-]+)*/i'                      => 'Bearer [скрыто]',   // заголовок с токеном
-            '/\bsk-[A-Za-z0-9_\-]{8,}/'                           => '[ключ]',            // ключи вида sk-... (OpenAI и похожие)
-            '/\b[a-f0-9]{32,}\b/i'                                => '[токен]',           // длинные шестнадцатеричные строки: токены, хеши
+            '/\bBearer\s+[a-z0-9._~+\/=-]+/i' => 'Bearer [скрыто]',
+            '/[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}/i' => '[email]',
+            '/\bsk-[a-z0-9_-]{8,}/i' => '[ключ]',
+            '/\b[a-f0-9]{32,}\b/i' => '[токен]',
+            '/\b(пароль|password)\s*[:=]\s*\S+/iu' => '$1: [скрыто]',
+            '/(?<!\d)(?:\+7|8)[ ()-]*\d{3}[ ()-]*\d{3}[ -]*\d{2}[ -]*\d{2}(?!\d)/' => '[телефон]',
         ];
-        return preg_replace(array_keys($patterns), array_values($patterns), $text);
+        return preg_replace(array_keys($patterns), array_values($patterns), $text) ?? '';
     }
 
     // Обрезает текст до $max символов, убирает управляющие символы и лишние пробелы (ГОТОВО).

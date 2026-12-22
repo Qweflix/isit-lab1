@@ -27,23 +27,28 @@ final class AiSummaryJob
             return;                                                      // запись удалили (например, вместе с участником): делать нечего
         }
 
-        $jobs->markProcessing($id);                                      // статус processing: клиент видит, что работа началась
+        $jobs->markProcessing($id);
+        $project = null;
         try {
             $project = (new ProjectRepository())->find((int) $job['entity_id']);
             if ($project === null) {
                 throw new \RuntimeException('Проект не найден');
             }
-            $tasks = (new TaskRepository())->list('', (int) $project['id'], '', 'id', 100, 0)['rows'];
+            $repository = new TaskRepository();
+            $tasks = [];
+            do {
+                $page = $repository->list('', (int) $project['id'], '', 'id', 100, count($tasks));
+                array_push($tasks, ...$page['rows']);
+            } while ($page['rows'] !== [] && count($tasks) < $page['total']);
             $answer = AiService::ask('project_summary', AiFeatures::projectSummaryPrompt($project, $tasks), [
                 'user_id' => $job['user_id'], 'entity_type' => 'project', 'entity_id' => (int) $project['id'],
             ]);
-            $jobs->markDone($id, $answer['text']);                       // статус done: ответ модели лежит в result
+            $jobs->markDone($id, $answer['text']);
         } catch (AiException $e) {
-            // AiService уже сделал все повторы. Повторять задачу в очереди ещё раз не нужно: сообщаем причину и заканчиваем.
-            $jobs->markFailed($id, 'AI-сервис: ' . $e->getMessage());
+            $jobs->markFailed($id, 'AI-сервис: ошибка ' . $e->getCode());
         } catch (\Throwable $e) {
-            $jobs->markFailed($id, $e->getMessage());
-            throw $e;                                                    // непредвиденная ошибка: пусть воркер решит, повторять ли
+            $jobs->markFailed($id, $project === null ? 'Проект не найден' : 'Ошибка обработки проекта');
+            throw $e;
         }
     }
 }

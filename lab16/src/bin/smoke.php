@@ -111,68 +111,105 @@ function runWorker(): string
 // PostgreSQL: есть ли подключение и все ли таблицы на месте (миграции выполнены).
 function checkDatabase(): array
 {
-    // TODO 1.1  Проверка PostgreSQL. Функция возвращает результат проверки: ok('сообщение'), fail('сообщение', 'подсказка') (готовые функции выше).
-    //             1) подключитесь: $pdo = Database::connection(); если подключиться нельзя, он бросает исключение: поймайте его (try/catch)
-    //                и верните fail('нет подключения к PostgreSQL: ...', 'подсказка: docker compose up -d, переменные DB_HOST и DB_PORT');
-    //             2) проверьте, что на месте все таблицы из sql/schema.sql: users, projects, tasks, auth_tokens, notifications, report_requests, events, ai_jobs.
-    //                Список имеющихся таблиц даёт запрос
-    //                   SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'
-    //                (результат: $pdo->query(...)->fetchAll(PDO::FETCH_COLUMN)); недостающие найдёт array_diff($expected, $have);
-    //             3) если чего-то нет — fail('нет таблиц: ...', 'php bin/init-db.php или php bin/reset-db.php'), иначе ok('подключение есть, таблиц: ...').
-    //           ✔ Проверка: php bin/smoke.php — строка «PostgreSQL и таблицы» стала ✔; остановите базу (docker compose stop db): стала ✘ с подсказкой.
-    return fail('проверка не написана (TODO 1.1)', 'допишите функцию checkDatabase в bin/smoke.php');
+    $tables = ['users', 'projects', 'tasks', 'auth_tokens', 'notifications', 'report_requests', 'events', 'ai_jobs'];
+    try {
+        $pdo = Database::connection();
+        $actual = $pdo->query("SELECT table_name FROM information_schema.tables
+                               WHERE table_schema = 'public' AND table_type = 'BASE TABLE'")->fetchAll(PDO::FETCH_COLUMN);
+    } catch (Throwable $e) {
+        return fail('PostgreSQL недоступен', 'Проверьте docker compose ps, DB_HOST и DB_PORT');
+    }
+    $missing = array_diff($tables, $actual);
+    return $missing ? fail('Нет таблиц: ' . implode(', ', $missing), 'Проверьте схему и php bin/init-db.php')
+                    : ok('подключение есть, таблиц: ' . count($tables));
 }
 
 // Redis: отвечает ли сервер.
 function checkRedis(): array
 {
-    // TODO 1.2  Проверка Redis и очереди. Две функции: checkRedis (здесь) и checkQueue (ниже).
-    //           checkRedis: $redis = Queue::redis();  (подключение; при недоступном Redis бросает исключение с готовым понятным текстом: поймайте его и верните
-    //           fail($e->getMessage(), 'подсказка: docker compose up -d, переменные REDIS_HOST и REDIS_PORT')); версию возьмите из
-    //           $redis->info('server')['redis_version'] и верните ok('отвечает, версия ...').
-    //           ✔ Проверка: php bin/smoke.php — «Redis» ✔; REDIS_PORT=1 php bin/smoke.php — ✘ с подсказкой.
-    return fail('проверка не написана (TODO 1.2)', 'допишите функцию checkRedis в bin/smoke.php');
+    try {
+        $version = Queue::redis()->info('server')['redis_version'] ?? null;
+        if ($version && version_compare($version, '6.2', '>=')) {
+            return ok('версия ' . $version);
+        }
+        return fail('Не подтверждена поддержка BLMOVE', 'Нужен Redis версии 6.2 и выше');
+    } catch (Throwable $e) {
+        return fail($e->getMessage(), 'Проверьте docker compose up -d redis, REDIS_HOST и REDIS_PORT');
+    }
 }
 
 // Очередь и воркер: поставленная задача должна быть выполнена.
 function checkQueue(): array
 {
     global $noWorker;
-    // TODO 1.2  (продолжение)  checkQueue: поставьте учебную задачу в очередь и убедитесь, что её выполняет воркер.
-    //             1) $id = Queue::push('demo', ['seconds' => 0]);  — если пустая строка, push из лабораторной №11 не работает: fail(...);
-    //             2) подождите до 5 секунд, пока воркер (если он уже запущен в другом окне) возьмёт задачу: в цикле смотрите Queue::stats()
-    //                (ключи 'waiting' и 'processing'); когда в обоих нули — задача выполнена: верните ok('задача выполнена воркером');
-    //             3) если за 5 секунд ничего не случилось и воркер не работает, запустите свой на время проверки: runWorker() (готовая функция выше),
-    //                затем снова Queue::stats(): нули (и 'dead' = 0) — warn('очередь работает, но воркер не запущен', 'php bin/worker.php'), иначе fail(...).
-    //           ✔ Проверка: с запущенным воркером — «Очередь и воркер» ✔; без воркера — ! (предупреждение), а смоук сам доделал задачу.
-    return fail('проверка не написана (TODO 1.2)', 'допишите функцию checkQueue в bin/smoke.php');
+    try {
+        $id = Queue::push('demo', ['seconds' => 0]);
+        if ($id === '') {
+            return fail('Нет номера задания', 'Проверьте Queue::push');
+        }
+        $idle = static function (): bool {
+            $s = Queue::stats();
+            return $s['waiting'] === 0 && $s['processing'] === 0 && $s['dead'] === 0;
+        };
+        $until = microtime(true) + 5;
+        do {
+            usleep(100000);
+            if ($idle()) {
+                return ok('задание выполнено воркером');
+            }
+        } while (microtime(true) < $until);
+        if (!$noWorker) {
+            runWorker();
+            if ($idle()) {
+                return warn('задание выполнил временный воркер', 'Запустите php bin/worker.php');
+            }
+        }
+        return fail('Очередь не обработана', 'Проверьте php bin/queue-stats.php и журнал воркера');
+    } catch (Throwable $e) {
+        return fail('Нет связи с очередью', 'Проверьте Redis и REDIS_PORT у воркера');
+    }
 }
 
 // REST API и вход: сервер отвечает, без токена 401, с токеном данные.
 function checkApi(): array
 {
     global $base;
-    // TODO 1.3  Проверка REST API и входа. Используйте готовую функцию http(метод, адрес, токен): она возвращает ['status' => код, 'headers' => [...], 'json' => ...]
-    //           (status = 0, если сервер не отвечает); адрес сервера лежит в переменной $base, токен Анны даёт managerToken().
-    //             1) GET $base/api/tasks без токена: status 0 — fail('сервер не отвечает', 'запустите php -S localhost:8000 -t public'); не 401 — fail(...);
-    //             2) POST $base/api/auth/login с неверным паролем (тело ['email' => 'anna@example.com', 'password' => 'неверный']): должно быть 401;
-    //             3) [$token, $error] = managerToken();  токен null — fail($error, ...);
-    //             4) GET $base/api/tasks с токеном: 200 и массив в json — ok('401 без токена, вход работает, задач в списке: ...').
-    //           ✔ Проверка: php bin/smoke.php — «REST API и вход» ✔; остановите сервер: ✘ с подсказкой, как его запустить.
-    return fail('проверка не написана (TODO 1.3)', 'допишите функцию checkApi в bin/smoke.php');
+    $url = $base . '/api/tasks';
+    $guest = http('GET', $url);
+    if ($guest['status'] !== 401) {
+        return fail('Без токена получен код ' . $guest['status'], 'Проверьте адрес сервера и защиту API');
+    }
+    $bad = http('POST', $base . '/api/auth/login', null, ['email' => 'anna@example.com', 'password' => 'неверный']);
+    if ($bad['status'] !== 401) {
+        return fail('При неверном пароле ожидался 401', 'Проверьте авторизацию');
+    }
+    [$token, $error] = managerToken();
+    if (!$token) {
+        return fail($error, 'Проверьте учебную запись руководителя');
+    }
+    $list = http('GET', $url, $token);
+    if ($list['status'] !== 200 || !is_array($list['json']) || !array_is_list($list['json'])) {
+        return fail('Не получен список заявок', 'Проверьте БД и журнал API');
+    }
+    return ok('401 без токена и при неверном пароле, вход работает, заявок: ' . count($list['json']));
 }
 
 // Кеш: второй одинаковый запрос должен прийти из Redis (заголовок X-Cache: HIT).
 function checkCache(): array
 {
     global $base;
-    // TODO 1.3  (продолжение)  checkCache: кеш работает, если ВТОРОЙ одинаковый запрос приходит из Redis.
-    //             1) токен: [$token, $error] = managerToken();  null — fail($error, ...);
-    //             2) дважды подряд GET $base/api/projects с токеном (первый запрос мог положить список в кеш);
-    //             3) заголовок второго ответа: $second['headers']['x-cache'] (имена заголовков в нижнем регистре): 'HIT' — ok(...);
-    //                'BYPASS' — fail('кеш не работает (Redis недоступен приложению или кеш выключен)', 'проверьте REDIS_PORT у сервера'); иное — fail(...).
-    //           ✔ Проверка: «Кеш» ✔; CACHE_ENABLED=0 php -S localhost:8000 -t public — ✘ с подсказкой.
-    return fail('проверка не написана (TODO 1.3)', 'допишите функцию checkCache в bin/smoke.php');
+    [$token, $error] = managerToken();
+    if (!$token) {
+        return fail($error, 'Проверьте авторизацию');
+    }
+    $first = http('GET', $base . '/api/projects', $token);
+    $second = http('GET', $base . '/api/projects', $token);
+    $state = $second['headers']['x-cache'] ?? 'нет заголовка';
+    if ($first['status'] !== 200 || $second['status'] !== 200 || $first['json'] !== $second['json']) {
+        return fail('Список проектов не получен или изменился', 'Проверьте GET /api/projects');
+    }
+    return $state === 'HIT' ? ok('повторный запрос — HIT')
+                            : fail('X-Cache: ' . $state, 'Проверьте CACHE_ENABLED и REDIS_PORT сервера');
 }
 
 // Журнал событий: API отдаёт события (только руководителю), в таблице есть записи.

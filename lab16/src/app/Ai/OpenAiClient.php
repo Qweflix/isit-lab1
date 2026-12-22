@@ -29,7 +29,6 @@ final class OpenAiClient implements AiClient
         return $this->model;
     }
 
-    // Отправка запроса (ГОТОВО). Разбор ответа вы пишете в parse() (TODO 1.2), по образцу Claude.
     public function complete(string $system, string $user, array $options = []): array
     {
         $body = [
@@ -52,22 +51,16 @@ final class OpenAiClient implements AiClient
     {
         $status = $response['status'];
         $data = json_decode($response['body'], true);
-
         if ($status >= 200 && $status < 300) {
             $text = is_array($data) ? ($data['choices'][0]['message']['content'] ?? null) : null;
-            if (!is_string($text)) {
+            if (!is_string($text) || trim($text) === '') {
                 throw new AiException('AI-сервис вернул ответ в неожиданном формате', 502);
             }
-            return [
-                'text'          => $text,
-                'input_tokens'  => $data['usage']['prompt_tokens'] ?? null,        // здесь токены называются иначе
-                'output_tokens' => $data['usage']['completion_tokens'] ?? null,
-            ];
+            return ['text' => $text, 'input_tokens' => $data['usage']['prompt_tokens'] ?? null, 'output_tokens' => $data['usage']['completion_tokens'] ?? null];
         }
-
         $message = is_array($data) ? ($data['error']['message'] ?? 'HTTP ' . $status) : 'HTTP ' . $status;
         $retryable = $status === 429 || $status >= 500;
         $retryAfter = isset($response['headers']['retry-after']) ? (int) $response['headers']['retry-after'] : null;
-        throw new AiException($message, $status, $retryable, $retryAfter);
+        throw new AiException(is_string($message) ? $message : 'HTTP ' . $status, $status, $retryable, $retryAfter);
     }
 }

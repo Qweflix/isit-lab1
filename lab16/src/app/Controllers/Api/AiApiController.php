@@ -19,7 +19,6 @@ namespace App\Controllers\Api;
 
 use App\Ai\AiException;
 use App\Ai\AiFeatures;
-use App\Ai\AiGuard;
 use App\Ai\AiService;
 use App\Jobs\Jobs;
 use App\Models\AiJobRepository;
@@ -69,6 +68,19 @@ final class AiApiController
         json_response(['task_id' => $task['id'], 'current_priority' => $task['priority']] + $advice + ['cached' => $answer['cached'], 'model' => $answer['model']]);
     }
 
+    // POST /api/tasks/{id}/ai/steps: рекомендации специалисту
+    public function steps(string $id): void
+    {
+        $task = $this->task((int) $id);
+        $answer = $this->run('steps', AiFeatures::stepsPrompt($task), ['entity_type' => 'task', 'entity_id' => $task['id']]);
+        try {
+            $steps = AiFeatures::parseSteps($answer['text']);
+        } catch (AiException $e) {
+            $this->fail($e);
+        }
+        json_response(['task_id' => $task['id'], 'steps' => $steps, 'cached' => $answer['cached'], 'model' => $answer['model']]);
+    }
+
     // POST /api/ai/ask: найти задачи по вопросу и ответить по ним (RAG)
     public function ask(): void
     {
@@ -99,14 +111,14 @@ final class AiApiController
             json_error('Проект не найден', 404);
         }
 
-        $job = $this->jobs->create($user['id'], 'project_summary', (int) $project['id']);    // запись со статусом queued
+        $job = $this->jobs->create($user['id'], 'project_summary', (int) $project['id']);
         $queued = Jobs::dispatch('ai_summary', ['job_id' => $job['id']]);
-        if ($queued === null) {                                          // очередь недоступна: честно говорим, что работа не принята
+        if ($queued === null) {
             $this->jobs->markFailed($job['id'], 'Очередь недоступна');
             json_error('Очередь недоступна, резюме не поставлено в обработку', 503);
         }
-        header('Location: /api/ai/jobs/' . $job['id']);                  // где смотреть состояние
-        json_response($this->jobs->find($job['id']), 202);               // свежая запись (в режиме sync задача к этому моменту уже выполнена)
+        header('Location: /api/ai/jobs/' . $job['id']);
+        json_response($queued === 'sync' ? $this->jobs->find($job['id']) : $job, 202);
     }
 
     // GET /api/ai/jobs/5: состояние фоновой AI-задачи. Видеть её может автор или руководитель.
@@ -174,15 +186,14 @@ final class AiApiController
     {
         if ($e->getCode() === 429) {
             header('Retry-After: ' . max(1, (int) ($e->retryAfter ?? 1)));
-            json_error($e->getMessage(), 429);
+            json_error('Слишком много запросов к AI. Повторите позже.', 429);
         }
-        if ($e->getCode() === 501) {
-            json_error($e->getMessage(), 501);                           // учебная заглушка «не реализовано»: показываем как есть
+        if ($e->getCode() === 401) {
+            json_error('AI-сервис не настроен. Обратитесь к администратору.', 502);
         }
-        $errors = config('debug') ? ['ai' => AiGuard::redact($e->getMessage())] : [];
         if ($e->getCode() === 502) {
-            json_error('AI вернул ответ в неожиданном формате', 502, $errors);
+            json_error('AI вернул ответ в неожиданном формате', 502);
         }
-        json_error('AI-сервис недоступен или отклонил запрос', 502, $errors);
+        json_error('AI-сервис недоступен или отклонил запрос', 502);
     }
 }

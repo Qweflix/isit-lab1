@@ -33,6 +33,7 @@ final class MockClient implements AiClient
             'describe'        => $this->describe($user),
             'classify'        => str_contains($user, '[[mock:badjson]]') ? 'Приоритет высокий, теги: разное' : $this->classify($user),
             'ask'             => $this->ask($user),
+            'steps'           => str_contains($user, '[[mock:badjson]]') ? 'Нет плана' : $this->steps($user),
             'project_summary' => $this->projectSummary($user),
             default           => 'Ответ mock: ' . mb_substr(preg_replace('/\s+/u', ' ', $user), 0, 80),
         };
@@ -48,15 +49,15 @@ final class MockClient implements AiClient
     private function summary(string $user): string
     {
         $description = $this->field($user, 'Описание');
-        $first = $description === '' || $description === '(нет)' ? 'Описания у задачи нет.' : mb_substr(preg_split('/(?<=[.!?])\s/u', $description)[0], 0, 160);
-        return 'Резюме (mock): задача «' . $this->field($user, 'Название') . '», статус: ' . $this->field($user, 'Статус')
+        $first = $description === '' || $description === '(нет)' ? 'Описания у заявки нет.' : mb_substr(preg_split('/(?<=[.!?])\s/u', $description)[0], 0, 160);
+        return 'Резюме (mock): заявка «' . $this->field($user, 'Название') . '», статус: ' . $this->field($user, 'Статус')
             . ', приоритет: ' . $this->field($user, 'Приоритет') . '. ' . $first;
     }
 
     private function describe(string $user): string
     {
         $title = $this->field($user, 'Название');
-        return 'Описание (mock): нужно выполнить работу «' . $title . '». Уточните детали с заказчиком, выполните задачу, проверьте результат и отметьте её выполненной.';
+        return 'Описание (mock): обращение «' . $title . '». Уточните, когда возникла проблема и как её воспроизвести. После исправления попросите пользователя повторить действие.';
     }
 
     private function classify(string $user): string
@@ -80,14 +81,31 @@ final class MockClient implements AiClient
         return json_encode(['priority' => $priority, 'tags' => $tags, 'reason' => 'Ключевые слова в названии и описании (mock)'], JSON_UNESCAPED_UNICODE);
     }
 
+    private function steps(string $user): string
+    {
+        $topic = mb_strtolower($this->field($user, 'Название') . ' ' . $this->field($user, 'Описание'));
+        $action = match (true) {
+            str_contains($topic, 'почт'), str_contains($topic, 'письм'), str_contains($topic, 'уведомлен') =>
+                'Проверить очередь отправки и статус доставки тестового сообщения.',
+            str_contains($topic, 'доступ'), str_contains($topic, 'авторизац') =>
+                'Сверить права пользователя с согласованной ролью и проверить журнал входов.',
+            default => 'Воспроизвести проблему на тестовых данных и проверить журнал ошибок.',
+        };
+        return json_encode(['steps' => [
+            'Уточнить условия возникновения проблемы и ожидаемый результат.',
+            $action,
+            'После исправления попросить пользователя повторить действие и подтвердить результат.',
+        ]], JSON_UNESCAPED_UNICODE);
+    }
+
     private function ask(string $user): string
     {
         preg_match_all('/^\[#(\d+)\] (.*?) \|/mu', $user, $m, PREG_SET_ORDER);
         if ($m === []) {
-            return 'В найденных задачах ответа нет (mock).';
+            return 'В найденных заявках ответа нет (mock).';
         }
         $parts = array_map(fn(array $x): string => '«' . $x[2] . '» [#' . $x[1] . ']', array_slice($m, 0, 3));
-        return 'По найденным задачам (mock): ' . implode('; ', $parts) . '.';
+        return 'По найденным заявкам (mock): ' . implode('; ', $parts) . '.';
     }
 
     private function projectSummary(string $user): string

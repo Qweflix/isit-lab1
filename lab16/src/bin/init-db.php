@@ -33,13 +33,22 @@ if ($pdo === null) {
 //    второй дождётся, пока первый создаст таблицы, и увидит, что всё уже готово (ГОТОВО)
 $pdo->query('SELECT pg_advisory_lock(16)');
 
-// TODO 1.4  Создать базу, только если её нет. Проверьте, есть ли таблица users (главная таблица системы):
-//              $exists = $pdo->query("SELECT to_regclass('public.users')")->fetchColumn();     // имя таблицы или NULL, если такой нет
-//           Если таблицы нет ($exists === null или false), выполните два файла так же, как это делает bin/reset-db.php:
-//              foreach (['schema', 'seed'] as $name) { $pdo->exec(file_get_contents(BASE_PATH . '/sql/' . $name . '.sql')); }
-//           и напечатайте «база создана». Если таблица есть, ничего не меняйте и напечатайте «база уже создана: данные не тронуты».
-//           ✔ Проверка: php bin/init-db.php на готовой базе — «база уже создана», ваши данные на месте (создайте задачу, запустите скрипт ещё раз:
-//             задача осталась); docker compose down -v, docker compose up -d, php bin/init-db.php — «база создана».
-echo 'TODO 1.4: bin/init-db.php пока ничего не делает' . PHP_EOL;
-
-$pdo->query('SELECT pg_advisory_unlock(16)');
+try {
+    $pdo->beginTransaction();
+    if ($pdo->query("SELECT to_regclass('public.users')")->fetchColumn()) {
+        echo "база уже создана: данные не тронуты\n";
+    } else {
+        foreach (['schema', 'seed'] as $name) {
+            $pdo->exec(file_get_contents(BASE_PATH . '/sql/' . $name . '.sql'));
+        }
+        echo "база создана\n";
+    }
+    $pdo->commit();
+} catch (Throwable $e) {
+    if ($pdo->inTransaction()) {
+        $pdo->rollBack();
+    }
+    throw $e;
+} finally {
+    $pdo->query('SELECT pg_advisory_unlock(16)');
+}
