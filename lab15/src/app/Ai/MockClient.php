@@ -48,15 +48,15 @@ final class MockClient implements AiClient
     private function summary(string $user): string
     {
         $description = $this->field($user, 'Описание');
-        $first = $description === '' || $description === '(нет)' ? 'Описания у задачи нет.' : mb_substr(preg_split('/(?<=[.!?])\s/u', $description)[0], 0, 160);
-        return 'Резюме (mock): задача «' . $this->field($user, 'Название') . '», статус: ' . $this->field($user, 'Статус')
+        $first = $description === '' || $description === '(нет)' ? 'Описания у заявки нет.' : mb_substr(preg_split('/(?<=[.!?])\s/u', $description)[0], 0, 160);
+        return 'Резюме (mock): заявка «' . $this->field($user, 'Название') . '», статус: ' . $this->field($user, 'Статус')
             . ', приоритет: ' . $this->field($user, 'Приоритет') . '. ' . $first;
     }
 
     private function describe(string $user): string
     {
         $title = $this->field($user, 'Название');
-        return 'Описание (mock): нужно выполнить работу «' . $title . '». Уточните детали с заказчиком, выполните задачу, проверьте результат и отметьте её выполненной.';
+        return 'Описание (mock): обращение «' . $title . '». Уточните, когда возникла проблема и как её воспроизвести. После исправления попросите пользователя повторить действие.';
     }
 
     private function classify(string $user): string
@@ -84,10 +84,10 @@ final class MockClient implements AiClient
     {
         preg_match_all('/^\[#(\d+)\] (.*?) \|/mu', $user, $m, PREG_SET_ORDER);
         if ($m === []) {
-            return 'В найденных задачах ответа нет (mock).';
+            return 'В найденных заявках ответа нет (mock).';
         }
         $parts = array_map(fn(array $x): string => '«' . $x[2] . '» [#' . $x[1] . ']', array_slice($m, 0, 3));
-        return 'По найденным задачам (mock): ' . implode('; ', $parts) . '.';
+        return 'По найденным заявкам (mock): ' . implode('; ', $parts) . '.';
     }
 
     private function projectSummary(string $user): string
