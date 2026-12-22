@@ -64,8 +64,8 @@ services:
       - DISABLE_PERFORMANCE_ANALYZER_AGENT_CLI=true                          # служебный агент мониторинга ест память и нам не нужен
     ulimits:
       nofile:
-        soft: 65536
-        hard: 65536
+        soft: ${NOFILE_LIMIT:-65536}
+        hard: ${NOFILE_LIMIT:-65536}
     ports:
       - "${OPENSEARCH_PORT:-9200}:9200"
     volumes:
@@ -82,8 +82,8 @@ services:
       - "${CLICKHOUSE_PORT:-8123}:8123"     # HTTP-интерфейс: через него работают приложение, curl и Grafana
     ulimits:
       nofile:
-        soft: 262144
-        hard: 262144
+        soft: ${NOFILE_LIMIT:-262144}
+        hard: ${NOFILE_LIMIT:-262144}
     volumes:
       - ./clickhouse/low-memory.xml:/etc/clickhouse-server/config.d/low-memory.xml:ro
       - ./clickhouse/init.sql:/docker-entrypoint-initdb.d/init.sql:ro     # создаёт базу analytics при первом запуске

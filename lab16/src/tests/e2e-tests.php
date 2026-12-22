@@ -239,7 +239,7 @@ Queue::flush();
 section('34. Сквозной сценарий: от входа до отчёта (шаг 2)');
 // ---------------------------------------------------------------------
 $mark = 'e2e' . substr(md5((string) microtime(true)), 0, 8);   // уникальное слово: по нему задача находится среди всех
-$created = call('POST', '/api/tasks', ['title' => "Сквозная проверка $mark", 'project_id' => 1, 'priority' => 'high'], $developer);
+$created = call('POST', '/api/tasks', ['title' => "Сбой доступа к порталу $mark", 'project_id' => 1, 'priority' => 'high'], $developer);
 $taskId = $created['json']['id'] ?? 0;
 expectStatus('1. Игорь создаёт задачу', 201, $created);
 $card = call('GET', "/api/tasks/$taskId", null, $developer);
@@ -257,29 +257,35 @@ check('5. воркер выполнил фоновые задачи без ош�
 $notes = rows(call('GET', '/api/notifications', null, $manager));
 check('6. руководитель получил уведомление об этой задаче', count(array_filter($notes, fn($n) => str_contains($n['message'] ?? '', $mark))) === 1);
 
-// TODO 2.1  Сквозной сценарий, шаги 7–10: журнал событий и поиск. Выше уже есть задача $taskId (создана Игорем и переведена в «в работе»),
-//           ответ на PATCH лежит в $patch, воркер отработал. Допишите четыре проверки функцией check('название', условие, 'что получили'):
-//             7. Журнал: $events = rows(call('GET', '/api/events?type=task_updated&limit=100', null, $manager));  оставьте события с entity_id === $taskId;
-//                проверьте, что такое событие есть;
-//             8. в этом событии user_name — «Игорь Смирнов», а request_id совпадает с заголовком X-Request-Id ответа на PATCH
-//                (заголовки в нижнем регистре: $patch['headers']['x-request-id']);
-//             9. Поиск: $found = call('GET', '/api/search?q=' . rawurlencode($mark), null, $developer);  номера найденных задач:
-//                array_column($found['json']['results'] ?? [], 'id'): среди них должен быть $taskId;
-//             10. заголовок X-Search-Engine ответа поиска — «opensearch» или «postgres», а в теле есть поле took_ms.
-//           (Если OpenSearch запущен, перед поиском стоит попросить его обновить индекс: он показывает новые документы раз в секунду.)
-//           ✔ Проверка: php tests/e2e-tests.php — в разделе 34 появились пункты 7–10, и все они PASS.
+$events = rows(call('GET', '/api/events?type=task_updated&limit=100', null, $manager));
+$updates = array_values(array_filter($events, fn($e) => (int) $e['entity_id'] === $taskId));
+check('7. Журнал содержит изменение именно этой заявки', count($updates) === 1);
+$requestId = $patch['headers']['x-request-id'] ?? '';
+check('8. Автор и номер запроса совпадают с PATCH', ($updates[0]['user_name'] ?? '') === 'Игорь Смирнов'
+    && $requestId !== '' && ($updates[0]['request_id'] ?? '') === $requestId);
 
-// TODO 2.2  Сквозной сценарий, шаги 11–12: событие дошло до ClickHouse. Проверка нужна, только если ClickHouse запущен:
-//              if (!$skipAnalytics && config('clickhouse')['enabled'] && ClickHouse::ping()) { ... }
-//           Внутри:
-//             1) выгрузку обычно ставит в очередь сам журнал, но не чаще раза в несколько секунд, поэтому поставьте её сами:
-//                Queue::push('events_export', []);  и запустите воркер: runWorker();
-//             2) 11. сколько событий этой задачи в ClickHouse: ClickHouse::query("SELECT count() AS n FROM events WHERE entity_type = 'task' AND entity_id = {id:UInt32}", ['id' => $taskId])[0]['n']
-//                (создание и смена статуса: не меньше 2);
-//             3) 12. аналитический запрос «события по типам»: ClickHouse::query('SELECT type, count() AS n FROM events GROUP BY type');
-//                в результате должен быть тип task_updated.
-//           Иначе напечатайте строку, что шаги пропущены (echo).
-//           ✔ Проверка: при запущенном ClickHouse в разделе 34 пункты 11–12 PASS; с --skip-analytics выводится строка «пропущены».
+$found = call('GET', '/api/search?q=' . rawurlencode($mark), null, $developer);
+check('9. Поиск по метке нашёл обращение', $found['status'] === 200
+    && in_array($taskId, array_column($found['json']['results'] ?? [], 'id'), true));
+$engine = $found['headers']['x-search-engine'] ?? '';
+check('10. Движок поиска и время указаны', $engine === ($skipSearch ? 'postgres' : 'opensearch')
+    && is_numeric($found['json']['took_ms'] ?? null), $engine);
+
+if (!$skipAnalytics && config('clickhouse')['enabled'] && ClickHouse::ping()) {
+    Queue::push('events_export', []);
+    runWorker();
+    $eventsByType = ClickHouse::query("SELECT type, count() AS n FROM events
+        WHERE entity_type = 'task' AND entity_id = {id:UInt32} GROUP BY type", ['id' => $taskId]);
+    $counts = array_column($eventsByType, 'n', 'type');
+    check('11. В ClickHouse дошли создание и изменение заявки', ($counts['task_created'] ?? 0) >= 1
+        && ($counts['task_updated'] ?? 0) >= 1, json_encode($counts));
+    $types = ClickHouse::query('SELECT type, count() AS n FROM events GROUP BY type');
+    check('12. В аналитике есть task_updated', in_array('task_updated', array_column($types, 'type'), true));
+} elseif ($skipAnalytics) {
+    echo "11–12. Проверки ClickHouse пропущены (--skip-analytics)\n";
+} else {
+    check('Доступность ClickHouse для шагов 11–12', false);
+}
 
 // 13. AI: резюме задачи (режим mock: без сети и без ключа)
 $summary = call('POST', "/api/tasks/$taskId/ai/summary", null, $developer);
@@ -317,16 +323,23 @@ if ($noSearch !== null) {
     stopServer($noSearch);
 }
 
-// TODO 2.3  Устойчивость: система без Redis. Вы уже видели выше, как проверяется отказ OpenSearch и ClickHouse: второй экземпляр приложения
-//           запускается с переменной окружения, указывающей на «пустой» порт. Сделайте то же для Redis:
-//             1) $noRedis = startServer(['REDIS_PORT' => '1']);  (порт 1: там нет Redis; функция startServer готова и возвращает ['base' => адрес]);
-//                проверьте, что сервер запустился (не null), адрес: $b = $noRedis['base'];
-//             2) войдите на нём: $token = login('igor@example.com', '123456', $b);  (токены лежат в PostgreSQL, вход должен работать);
-//             3) GET /api/projects на нём (call(метод, путь, null, $token, null, [], $b)): код 200 и заголовок X-Cache: BYPASS (кеша нет);
-//             4) PATCH /api/tasks/$taskId со сменой статуса: код 200, а заголовка X-Job-Id нет (очередь недоступна, уведомление не поставлено);
-//             5) POST /api/reports: код 503 (отчёт без очереди невозможен, и система об этом честно говорит);
-//             6) в конце остановите сервер: stopServer($noRedis);
-//           ✔ Проверка: php tests/e2e-tests.php — в разделе 35 пять новых пунктов про Redis, все PASS (приложение без Redis живёт, но медленнее).
+$noRedis = startServer(['REDIS_PORT' => '1']);
+check('Второй сервер без Redis запущен', $noRedis !== null);
+if ($noRedis !== null) {
+    try {
+        $b = $noRedis['base'];
+        $token = login('igor@example.com', '123456', $b);
+        check('Вход работает без Redis', $token !== '');
+        $list = call('GET', '/api/projects', null, $token, null, [], $b);
+        check('Чтение без кеша: BYPASS', $list['status'] === 200 && ($list['headers']['x-cache'] ?? '') === 'BYPASS');
+        $edit = call('PATCH', "/api/tasks/$taskId", ['status' => 'new'], $token, null, [], $b);
+        check('Статус изменён без постановки уведомления', $edit['status'] === 200
+            && $edit['json']['status'] === 'new' && !isset($edit['headers']['x-job-id']));
+        expectStatus('Заказ отчёта без очереди', 503, call('POST', '/api/reports', [], $token, null, [], $b));
+    } finally {
+        stopServer($noRedis);
+    }
+}
 
 // ---------------------------------------------------------------------
 section('36. Оптимизация: найденные слабые места исправлены (шаг 3)');
@@ -358,16 +371,25 @@ check('3.5  индекс по внешнему ключу ai_jobs.user_id', $has
 // ---------------------------------------------------------------------
 section('37. Свои сценарии');
 // ---------------------------------------------------------------------
-// TODO 2.4  Свои сценарии. Напишите не меньше трёх своих сквозных проверок: каждая должна проходить через несколько компонентов или проверять
-//           ситуацию, о которой вы не подумали раньше. Идеи:
-//             • тестировщик (токен $tester) не может удалить задачу: expectStatus('...', 403, call('DELETE', "/api/tasks/$taskId", null, $tester));
-//             • уведомление получает руководитель, а не автор изменения: у Игоря ($developer) в /api/notifications нет уведомления об этой задаче;
-//             • поиск по слову, которого нет: код 200, пустой results и поле message;
-//             • резюме проекта в фоне: POST /api/projects/1/ai/summary → 202, воркер, GET /api/ai/jobs/{id} → done;
-//             • неверный пароль пять раз подряд: в журнале пять событий login_failed;
-//             • свой сценарий для функции, которую вы добавили в предыдущих работах.
-//           Используйте готовые инструменты: call(), check(), expectStatus(), runWorker(), startServer(), Queue::stats(). Переменные сценария: $taskId, $mark, $manager, $developer, $tester.
-//           ✔ Проверка: php tests/e2e-tests.php — в разделе 37 не меньше трёх ваших пунктов, все PASS.
+$own = rows(call('GET', '/api/notifications', null, $developer));
+check('Игорь не получил уведомление о собственной правке', $notes !== []
+    && !array_filter($own, fn($n) => str_contains($n['message'], $mark)));
+
+$missing = call('GET', '/api/search?q=' . rawurlencode('неттакогослова' . $mark), null, $manager);
+check('Поиск отсутствующего обращения дал пустой список и пояснение', $missing['status'] === 200
+    && ($missing['json']['results'] ?? null) === [] && trim($missing['json']['message'] ?? '') !== '');
+
+$job = call('POST', '/api/projects/1/ai/summary', null, $manager);
+runWorker();
+$result = call('GET', '/api/ai/jobs/' . ($job['json']['id'] ?? 0), null, $manager);
+check('Сводка проекта: очередь → воркер → текст', $job['status'] === 202
+    && ($result['json']['status'] ?? '') === 'done' && str_contains($result['json']['result'] ?? '', 'Сайт компании'));
+
+$plan = call('POST', '/api/tasks/2/ai/steps', null, $developer);
+$repeat = call('POST', '/api/tasks/2/ai/steps', null, $developer);
+check('План поддержки: проверка доставки писем, повтор из кеша', $plan['status'] === 200
+    && str_contains($plan['json']['steps'][1] ?? '', 'доставки')
+    && ($repeat['headers']['x-ai-cache'] ?? '') === 'HIT' && $repeat['json']['steps'] === $plan['json']['steps']);
 
 // ---------------------------------------------------------------------
 echo "\nИтого: $passed прошло, $failed не прошло\n";
