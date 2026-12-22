@@ -40,16 +40,15 @@ final class ProjectApiController
     }
 
     // GET /api/projects/2/tasks — вложенный ресурс: задачи проекта
-    // TODO 3.4  (продолжение)  Передайте в byProject страницу: $limit и $offset разбираются из ?limit= и ?offset= так же, как в
-    //           TaskApiController::index (limit по умолчанию 100, не больше 500), а общее число задач проекта отправьте в заголовке
-    //           header('X-Total-Count: ' . $this->tasks->countByProject((int) $id));
-    //           ✔ Проверка: GET /api/projects/2/tasks?limit=1 возвращает одну задачу и заголовок X-Total-Count: 3.
     public function tasks(string $id): void
     {
         if ($this->projects->find((int) $id) === null) {
             json_error('Проект не найден', 404);
         }
-        json_response($this->tasks->byProject((int) $id));
+        $limit = is_string($_GET['limit'] ?? null) && ctype_digit($_GET['limit']) ? min(max((int) $_GET['limit'], 1), 500) : 100;
+        $offset = is_string($_GET['offset'] ?? null) && ctype_digit($_GET['offset']) ? (int) $_GET['offset'] : 0;
+        header('X-Total-Count: ' . $this->tasks->countByProject((int) $id));
+        json_response($this->tasks->byProject((int) $id, $limit, $offset));
     }
 
     // POST /api/projects
@@ -95,17 +94,14 @@ final class ProjectApiController
     public function destroy(string $id): void
     {
         require_role('manager');
-        // TODO 3.4  (продолжение)  Проверка «в проекте есть задачи» загружает в память ВСЕ задачи проекта ради одного вопроса «есть ли хоть одна».
-        //           Замените byProject(...) на countByProject(...) > 0. Заодно проект загружается из базы дважды (до проверки и после):
-        //           загрузите его один раз в $project и используйте дальше (для 404 и для журнала).
-        if ($this->projects->find((int) $id) === null) {
+        $project = $this->projects->find((int) $id);
+        if ($project === null) {
             json_error('Проект не найден', 404);
         }
-        if ($this->tasks->byProject((int) $id)) {
+        if ($this->tasks->countByProject((int) $id) > 0) {
             // Нельзя удалить проект, у которого есть задачи: 409 Conflict («конфликт с текущим состоянием»)
             json_error('Нельзя удалить проект: в нём есть задачи', 409);
         }
-        $project = $this->projects->find((int) $id);       // название нужно для журнала: после удаления его уже не найти
         $this->projects->delete((int) $id);
         Events::log('project_deleted', 'Удалён проект №' . (int) $id . ' «' . $project['title'] . '»', ['entity_type' => 'project', 'entity_id' => (int) $id, 'details' => ['title' => $project['title']]]);
         no_content();

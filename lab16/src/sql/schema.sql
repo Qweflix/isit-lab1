@@ -114,15 +114,10 @@ CREATE INDEX idx_events_occurred_at ON events (occurred_at);
 CREATE INDEX idx_events_type_time ON events (type, occurred_at);
 CREATE INDEX idx_events_user_id ON events (user_id);
 
--- TODO 3.5  Недостающие индексы. Профилирование (php bin/profile.php --explain на больших данных: php bin/load-bigdata.php) показывает
---           «Seq Scan» (просмотр всей таблицы) в пяти местах. Добавьте индексы, сначала ответив на вопрос «какой запрос тормозит»:
---             1) поиск по части названия: title ILIKE '%слово%' (обычный индекс не помогает: нужен GIN-индекс по триграммам):
---                  CREATE EXTENSION IF NOT EXISTS pg_trgm;
---                  CREATE INDEX idx_tasks_title_trgm ON tasks USING gin (title gin_trgm_ops);
---             2) сортировка списка задач по сроку: ORDER BY due_date, id  →  CREATE INDEX idx_tasks_due_date ON tasks (due_date, id);
---             3) удаление просроченных токенов при входе: WHERE expires_at < now()  →  индекс по auth_tokens (expires_at);
---             4) и 5) внешние ключи user_id без индекса в report_requests и ai_jobs  →  индексы по user_id (как idx_notifications_user_id выше).
---           После правки выполните php bin/reset-db.php (схема создаётся заново).
---           ✔ Проверка: php bin/profile.php --explain — в плане поиска и сортировки нет «Seq Scan on tasks» (на больших данных);
---             автотесты раздела «Оптимизация» видят все пять индексов.
-
+-- Поиск по фрагменту темы, сортировка, очистка сессий и обращения по автору
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+CREATE INDEX idx_tasks_title_trgm ON tasks USING gin (title gin_trgm_ops);
+CREATE INDEX idx_tasks_due_date ON tasks (due_date, id);
+CREATE INDEX idx_auth_tokens_expires ON auth_tokens (expires_at);
+CREATE INDEX idx_reports_user ON report_requests (user_id);
+CREATE INDEX idx_ai_jobs_user ON ai_jobs (user_id);

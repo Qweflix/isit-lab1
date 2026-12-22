@@ -11,17 +11,19 @@ class TaskRepository extends PgRepository
     protected string $columns = 'id, project_id, title, description, status, priority, due_date';
 
     // Задачи одного проекта
-    // TODO 3.4  Список без постраничного вывода. Метод возвращает ВСЕ задачи проекта: у проекта с 20 тысячами задач ответ огромный и
-    //           медленный (проверьте на больших данных: php bin/load-bigdata.php, GET /api/projects/1/tasks). Сделайте две вещи:
-    //             1) byProject(int $projectId, int $limit = 100, int $offset = 0): добавьте в запрос LIMIT :limit OFFSET :offset
-    //                (параметры передаются в execute вместе с project_id, как в методе list ниже);
-    //             2) countByProject(int $projectId): int — SELECT COUNT(*) FROM tasks WHERE project_id = :project_id;
-    //           затем в ProjectApiController (методы tasks и destroy) используйте их (см. TODO 3.4 там).
-    public function byProject(int $projectId): array
+    public function byProject(int $projectId, int $limit = 100, int $offset = 0): array
     {
-        $stmt = $this->pdo()->prepare("SELECT {$this->columns} FROM tasks WHERE project_id = :project_id ORDER BY id");
-        $stmt->execute(['project_id' => $projectId]);
+        $stmt = $this->pdo()->prepare("SELECT {$this->columns} FROM tasks
+            WHERE project_id = :project_id ORDER BY id LIMIT :limit OFFSET :offset");
+        $stmt->execute(['project_id' => $projectId, 'limit' => $limit, 'offset' => $offset]);
         return $stmt->fetchAll();
+    }
+
+    public function countByProject(int $projectId): int
+    {
+        $stmt = $this->pdo()->prepare('SELECT count(*) FROM tasks WHERE project_id = :project_id');
+        $stmt->execute(['project_id' => $projectId]);
+        return (int) $stmt->fetchColumn();
     }
 
     // Страница списка задач и общее число подходящих задач.
