@@ -823,10 +823,10 @@ if ($reachable) {
     check('фильтр status=new убирает её (ничего не найдено)', $ids($find('страницу', '&status=new')) === []);
     check('фильтр project_id=2 не находит задачу проекта 1', $ids($find('страницу', '&project_id=2')) === [] && $ids($find('страницу', '&project_id=1')) === [1]);
 
-    $three = $find('сверстать подключить написать');
+    $three = $find('главную форму заказов');
     check('запрос из трёх слов находит три задачи (любое из слов подходит)', ($three['json']['total'] ?? 0) === 3, 'найдено: ' . ($three['json']['total'] ?? '?'));
-    $p1 = $find('сверстать подключить написать', '&limit=2');
-    $p2 = $find('сверстать подключить написать', '&limit=2&offset=2');
+    $p1 = $find('главную форму заказов', '&limit=2');
+    $p2 = $find('главную форму заказов', '&limit=2&offset=2');
     check('страницы: limit=2 даёт 2 записи, offset=2 — оставшуюся одну, total везде 3',
         count($p1['json']['results'] ?? []) === 2 && count($p2['json']['results'] ?? []) === 1 && ($p1['json']['total'] ?? 0) === 3 && ($p2['json']['total'] ?? 0) === 3
         && array_intersect($ids($p1), $ids($p2)) === []);
@@ -1087,8 +1087,13 @@ if ($chReachable) {
     $err = $qq(0) ?? [];
     check('0. (пример) доля ошибок по дням — число от 0 до 100', $err !== [] && count(array_filter($err, fn($x) => $x['error_percent'] < 0 || $x['error_percent'] > 100)) === 0);
     $s6 = $qq(6) ?? [];
-    $pgForma = (int) $db->query("SELECT COUNT(*) FROM events WHERE type = 'search' AND details->>'q' = 'форма'")->fetchColumn();
-    check('6. (пример) поисковые запросы: самый частый — «форма», число совпадает с PostgreSQL', $s6 !== [] && ($s6[0]['query'] ?? '') === 'форма' && (int) ($s6[0]['searches'] ?? -1) === $pgForma, json_encode($s6[0] ?? [], JSON_UNESCAPED_UNICODE));
+    // Распределение поисковых фраз зависит от времени запуска генератора.
+    // Сверяем всю первую десятку, включая порядок и реальные частоты.
+    $pgTop = $db->query("SELECT details->>'q' AS query, count(*) AS searches FROM events
+                         WHERE type = 'search' GROUP BY 1 ORDER BY searches DESC, 1 LIMIT 10")->fetchAll();
+    $top = fn(array $rows) => array_map(fn($row) => [$row['query'], (int) $row['searches']], $rows);
+    check('6. Десять самых частых запросов и их частоты совпадают с PostgreSQL',
+        count($pgTop) === 10 && $top($s6) === $top($pgTop), json_encode($s6, JSON_UNESCAPED_UNICODE));
 
     // ---------------------------------------------------------------------
     section('25. Grafana: источник данных и информационная панель (шаг 5)');

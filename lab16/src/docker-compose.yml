@@ -90,7 +90,7 @@ services:
       - chdata16:/var/lib/clickhouse
 
   # Grafana: графики и информационные панели. Источник данных (ClickHouse) и панель подключаются автоматически из папки grafana/.
-  # Первый запуск скачивает плагин ClickHouse (нужен интернет), поэтому стартует дольше. Вход: admin / admin; просмотр без входа разрешён.
+  # Используется встроенный драйвер PostgreSQL. Вход: admin / admin; просмотр без входа разрешён.
   grafana:
     image: grafana/grafana:11.3.0
     profiles: ["analytics", "full"]
@@ -99,7 +99,6 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin
-      GF_INSTALL_PLUGINS: grafana-clickhouse-datasource 4.23.5   # плагин ClickHouse (версия закреплена, чтобы панели вели себя одинаково у всех)
       GF_AUTH_ANONYMOUS_ENABLED: "true"      # смотреть панели можно без входа (только для учёбы)
       GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
       GF_USERS_DEFAULT_THEME: light

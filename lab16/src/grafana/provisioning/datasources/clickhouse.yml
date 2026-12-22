@@ -1,18 +1,18 @@
-# Источник данных Grafana: ClickHouse (создаётся автоматически при запуске Grafana).
-# Адрес «clickhouse» — имя сервиса в docker-compose.yml: контейнеры видят друг друга по именам. Порт 8123 — HTTP-интерфейс ClickHouse.
+# ClickHouse поддерживает протокол PostgreSQL на порту 9005.
+# Встроенный драйвер Grafana не требует скачивания плагинов.
 apiVersion: 1
 datasources:
   - name: ClickHouse
-    uid: clickhouse-events            # постоянный идентификатор: на него ссылаются панели в grafana/dashboards/events.json
-    type: grafana-clickhouse-datasource
+    uid: clickhouse-events
+    type: postgres
     access: proxy
+    url: clickhouse:9005
+    user: app
     isDefault: true
     jsonData:
-      host: clickhouse
-      port: 8123
-      protocol: http
-      secure: false
-      username: app
-      defaultDatabase: analytics
+      database: analytics
+      sslmode: disable
+      postgresVersion: 1300
+      timescaledb: false
     secureJsonData:
       password: secret
