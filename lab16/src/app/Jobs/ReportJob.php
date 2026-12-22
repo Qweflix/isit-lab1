@@ -31,9 +31,9 @@ final class ReportJob
             $fileName = 'report-' . $id . '.csv';
             $file = fopen(BASE_PATH . '/storage/reports/' . $fileName, 'w');
             fwrite($file, "\xEF\xBB\xBF");                               // метка UTF-8: без неё Excel покажет кириллицу «кракозябрами»
-            fputcsv($file, ['id', 'project', 'title', 'status', 'priority', 'due_date'], ';');
+            fputcsv($file, ['id', 'project', 'title', 'status', 'priority', 'due_date'], ';', escape: '');
             foreach ($rows as $row) {
-                fputcsv($file, $row, ';');
+                fputcsv($file, $row, ';', escape: '');
             }
             fclose($file);
 
