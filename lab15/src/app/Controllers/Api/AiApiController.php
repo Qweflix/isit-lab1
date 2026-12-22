@@ -99,15 +99,14 @@ final class AiApiController
             json_error('Проект не найден', 404);
         }
 
-        // TODO 4.2  Резюме проекта в фоне. Запрос к модели занимает секунды, поэтому обработчик запроса её не ждёт, а оформляет заявку:
-        //             1) $job = $this->jobs->create($user['id'], 'project_summary', (int) $project['id']);  — запись в ai_jobs со статусом queued;
-        //             2) $queued = Jobs::dispatch('ai_summary', ['job_id' => $job['id']]);  — задача в очередь;
-        //             3) если $queued === null, очередь недоступна: $this->jobs->markFailed($job['id'], 'Очередь недоступна') и
-        //                json_error('Очередь недоступна, резюме не поставлено в обработку', 503);
-        //             4) header('Location: /api/ai/jobs/' . $job['id']);  и ответ с кодом 202: json_response($job, 202).
-        //           (Всё как в ReportApiController::create из лабораторной работы №11.)
-        //           ✔ Проверка: POST /api/projects/1/ai/summary → 202, status = queued, заголовок Location; php bin/queue-stats.php — «ожидают: 1».
-        json_error('Не реализовано (TODO 4.2)', 501);
+        $job = $this->jobs->create($user['id'], 'project_summary', (int) $project['id']);
+        $queued = Jobs::dispatch('ai_summary', ['job_id' => $job['id']]);
+        if ($queued === null) {
+            $this->jobs->markFailed($job['id'], 'Очередь недоступна');
+            json_error('Очередь недоступна, резюме не поставлено в обработку', 503);
+        }
+        header('Location: /api/ai/jobs/' . $job['id']);
+        json_response($queued === 'sync' ? $this->jobs->find($job['id']) : $job, 202);
     }
 
     // GET /api/ai/jobs/5: состояние фоновой AI-задачи. Видеть её может автор или руководитель.
@@ -175,10 +174,10 @@ final class AiApiController
     {
         if ($e->getCode() === 429) {
             header('Retry-After: ' . max(1, (int) ($e->retryAfter ?? 1)));
-            json_error($e->getMessage(), 429);
+            json_error('Слишком много запросов к AI. Повторите позже.', 429);
         }
-        if ($e->getCode() === 501) {
-            json_error($e->getMessage(), 501);                           // учебная заглушка «не реализовано»: показываем как есть
+        if ($e->getCode() === 401) {
+            json_error('AI-сервис не настроен. Обратитесь к администратору.', 502);
         }
         $errors = config('debug') ? ['ai' => AiGuard::redact($e->getMessage())] : [];
         if ($e->getCode() === 502) {
