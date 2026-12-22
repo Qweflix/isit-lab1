@@ -67,16 +67,16 @@ function request(string $method, string $url, ?string $token, ?array $body = nul
 // Статистика по списку времён (миллисекунды): ['avg' => среднее, 'p95' => значение, медленнее которого только 5% запросов, 'max' => самое долгое]
 function stats(array $times): array
 {
-    // TODO 3.2  Статистика времени ответа. Один замер ничего не говорит: время каждого запроса случайно (сеть, сборщик мусора, нагрузка компьютера).
-    //           Поэтому делают много запросов и смотрят на три числа: среднее, p95 и максимум. Допишите функцию:
-    //             1) отсортируйте список по возрастанию: sort($times);
-    //             2) среднее: array_sum($times) / count($times);
-    //             3) p95 — значение, медленнее которого были только 5% запросов: элемент отсортированного списка с номером
-    //                (int) min(count($times) - 1, floor(0.95 * count($times)));
-    //             4) максимум — последний элемент отсортированного списка.
-    //           Верните массив ['avg' => ..., 'p95' => ..., 'max' => ...].
-    //           ✔ Проверка: php bin/profile.php --n=5 — в таблице у каждого сценария заполнены столбцы «среднее» и «p95» (сейчас там нули).
-    return ['avg' => 0.0, 'p95' => 0.0, 'max' => 0.0];
+    sort($times, SORT_NUMERIC);
+    $n = count($times);
+    if (!$n) {
+        throw new InvalidArgumentException('Нет замеров');
+    }
+    return [
+        'avg' => array_sum($times) / $n,
+        'p95' => $times[min($n - 1, (int) floor($n * 0.95))],
+        'max' => $times[$n - 1],
+    ];
 }
 
 function fmt(float $ms): string
@@ -121,19 +121,26 @@ if ((int) ($probe['headers']['x-total-count'] ?? 0) < 100000) {
     echo "Данных мало: проблемы с индексами и выборкой всех строк почти не видны. Загрузите большие данные: php bin/load-bigdata.php\n";
 }
 echo "\n";
-echo pad('Сценарий', 38) . pad('первый', 9) . pad('среднее', 9) . pad('p95', 9) . pad('сервер', 9) . pad('SQL', 5) . "кеш\n";
-echo str_repeat('-', 38 + 9 * 4 + 5 + 5) . "\n";
+echo pad('Сценарий', 38) . pad('первый', 9) . pad('среднее', 9) . pad('p95', 9) . pad('макс.', 9) . pad('байт', 10) . pad('сервер', 9) . pad('SQL', 5) . "кеш\n";
+echo str_repeat('-', 38 + 9 * 5 + 10 + 5 + 6) . "\n";
 foreach ($scenarios as [$name, $path]) {
     $first = request('GET', $base . $path, $token);
+    if ($first['status'] !== 200) {
+        throw new RuntimeException($name . ': HTTP ' . $first['status']);
+    }
     $times = [];
     $last = $first;
     for ($i = 0; $i < $n; $i++) {
         $last = request('GET', $base . $path, $token);
+        if ($last['status'] !== 200) {
+            throw new RuntimeException($name . ': HTTP ' . $last['status']);
+        }
         $times[] = $last['ms'];
     }
     $s = stats($times);
     $server = $last['headers']['x-response-time'] ?? '-';
     echo pad($name, 38) . pad(fmt($first['ms']), 9) . pad(fmt($s['avg']), 9) . pad(fmt($s['p95']), 9)
+        . pad(fmt($s['max']), 9) . pad((string) strlen($last['body']), 10)
         . pad(str_replace(' ms', '', $server), 9) . pad($last['headers']['x-db-queries'] ?? '-', 5) . ($last['headers']['x-cache'] ?? '-')
         . ($last['status'] !== 200 ? "   (код {$last['status']})" : '') . "\n";
 }

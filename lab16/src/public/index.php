@@ -24,32 +24,21 @@ if (is_api_request()) {
     header('X-Request-Id: ' . App\Core\Events::requestId());
 }
 
-// TODO 3.1  Измерение времени ответа. Чтобы искать «тормоза», сервер должен сам сообщать, сколько он работал. Добавьте здесь:
-//             1) $startedAt = microtime(true);  — время начала запроса;
-//             2) header_register_callback(function () use ($startedAt): void { ... });  — PHP вызовет эту функцию прямо перед отправкой заголовков;
-//                внутри (только для адресов API: is_api_request()) отправьте
-//                header(sprintf('X-Response-Time: %.1f ms', (microtime(true) - $startedAt) * 1000));
-//                и, если config('debug'), ещё header('X-DB-Queries: ' . App\Core\Database::queryCount());  (сколько SQL-запросов выполнено);
-//             3) register_shutdown_function(function () use ($startedAt): void { ... });  — выполняется после ответа: если запрос шёл дольше
-//                config('slow_ms') миллисекунд, запишите в журнал ошибок: error_log('МЕДЛЕННЫЙ ЗАПРОС ' . метод . ' ' . путь . ': ' . миллисекунды . ' мс').
-//           Подсказка:
-//              $startedAt = microtime(true);
-//              header_register_callback(function () use ($startedAt): void {
-//                  if (is_api_request()) {
-//                      header(sprintf('X-Response-Time: %.1f ms', (microtime(true) - $startedAt) * 1000));
-//                      if (config('debug')) {
-//                          header('X-DB-Queries: ' . App\Core\Database::queryCount());
-//                      }
-//                  }
-//              });
-//              register_shutdown_function(function () use ($startedAt): void {
-//                  $ms = (microtime(true) - $startedAt) * 1000;
-//                  if (is_api_request() && $ms > config('slow_ms')) {
-//                      error_log(sprintf('МЕДЛЕННЫЙ ЗАПРОС %s %s: %d мс', $_SERVER['REQUEST_METHOD'], parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), $ms));
-//                  }
-//              });
-//           ✔ Проверка: curl -si http://localhost:8000/api/projects -H "Authorization: Bearer ТОКЕН" | grep -E "X-Response-Time|X-DB-Queries" — два заголовка;
-//             SLOW_MS=1 php -S localhost:8000 -t public: в журнале сервера появляются строки «МЕДЛЕННЫЙ ЗАПРОС ...».
+$startedAt = microtime(true);
+header_register_callback(function () use ($startedAt): void {
+    if (is_api_request()) {
+        header(sprintf('X-Response-Time: %.1f ms', (microtime(true) - $startedAt) * 1000));
+        if (config('debug')) {
+            header('X-DB-Queries: ' . App\Core\Database::queryCount());
+        }
+    }
+});
+register_shutdown_function(function () use ($startedAt): void {
+    $ms = (microtime(true) - $startedAt) * 1000;
+    if (is_api_request() && $ms > config('slow_ms')) {
+        error_log(sprintf('МЕДЛЕННЫЙ ЗАПРОС %s %s: %d мс', $_SERVER['REQUEST_METHOD'], parse_url($_SERVER['REQUEST_URI'], PHP_URL_PATH), $ms));
+    }
+});
 
 $router = new App\Core\Router();
 require BASE_PATH . '/routes/web.php';
