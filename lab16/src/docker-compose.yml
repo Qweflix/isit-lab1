@@ -1,4 +1,4 @@
-# Вся система «Задачи команды» для лабораторной работы №16: PostgreSQL, Redis, OpenSearch, ClickHouse, Grafana и (по желанию) само приложение.
+# Вся система «Helpdesk · Техническая поддержка» для лабораторной работы №16: PostgreSQL, Redis, OpenSearch, ClickHouse, Grafana и (по желанию) само приложение.
 #
 # Программы разбиты на ПРОФИЛИ, чтобы запускать только то, на что хватает памяти (Docker Desktop: Settings → Resources → Memory):
 #
@@ -79,7 +79,7 @@ services:
       CLICKHOUSE_USER: app                  # пользователь приложения (обычная учётная запись default для приложения не используется)
       CLICKHOUSE_PASSWORD: secret
     ports:
-      - "${CLICKHOUSE_PORT:-8123}:8123"     # HTTP-интерфейс: через него работают приложение, curl и Grafana
+      - "${CLICKHOUSE_PORT:-8123}:8123"     # HTTP-интерфейс: через него работают приложение и curl. Grafana использует порт 9005
     ulimits:
       nofile:
         soft: ${NOFILE_LIMIT:-262144}

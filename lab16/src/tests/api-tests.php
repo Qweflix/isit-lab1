@@ -1090,7 +1090,7 @@ if ($chReachable) {
     // Распределение поисковых фраз зависит от времени запуска генератора.
     // Сверяем всю первую десятку, включая порядок и реальные частоты.
     $pgTop = $db->query("SELECT details->>'q' AS query, count(*) AS searches FROM events
-                         WHERE type = 'search' GROUP BY 1 ORDER BY searches DESC, 1 LIMIT 10")->fetchAll();
+                         WHERE type = 'search' GROUP BY 1 ORDER BY searches DESC, (details->>'q') COLLATE \"C\" LIMIT 10")->fetchAll();
     $top = fn(array $rows) => array_map(fn($row) => [$row['query'], (int) $row['searches']], $rows);
     check('6. Десять самых частых запросов и их частоты совпадают с PostgreSQL',
         count($pgTop) === 10 && $top($s6) === $top($pgTop), json_encode($s6, JSON_UNESCAPED_UNICODE));
