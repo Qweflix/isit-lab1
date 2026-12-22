@@ -60,6 +60,7 @@ $router->get('/api/search', [SearchApiController::class, 'index']);            /
 
 // ---------- AI-сервис (лабораторная работа №15) ----------
 $router->post('/api/tasks/{id}/ai/summary', [AiApiController::class, 'summary']);              // резюме задачи
+$router->post('/api/tasks/{id}/ai/steps', [AiApiController::class, 'steps']);                  // план обработки заявки
 $router->post('/api/tasks/{id}/ai/classify', [AiApiController::class, 'classify']);            // совет по приоритету и тегам (JSON)
 $router->post('/api/projects/{id}/ai/summary', [AiApiController::class, 'createProjectSummary']);   // резюме проекта в фоне (ответ 202)
 $router->post('/api/ai/describe', [AiApiController::class, 'describe']);                       // описание задачи по названию

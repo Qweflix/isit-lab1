@@ -19,7 +19,6 @@ namespace App\Controllers\Api;
 
 use App\Ai\AiException;
 use App\Ai\AiFeatures;
-use App\Ai\AiGuard;
 use App\Ai\AiService;
 use App\Jobs\Jobs;
 use App\Models\AiJobRepository;
@@ -67,6 +66,19 @@ final class AiApiController
             $this->fail($e);
         }
         json_response(['task_id' => $task['id'], 'current_priority' => $task['priority']] + $advice + ['cached' => $answer['cached'], 'model' => $answer['model']]);
+    }
+
+    // POST /api/tasks/{id}/ai/steps: рекомендации специалисту
+    public function steps(string $id): void
+    {
+        $task = $this->task((int) $id);
+        $answer = $this->run('steps', AiFeatures::stepsPrompt($task), ['entity_type' => 'task', 'entity_id' => $task['id']]);
+        try {
+            $steps = AiFeatures::parseSteps($answer['text']);
+        } catch (AiException $e) {
+            $this->fail($e);
+        }
+        json_response(['task_id' => $task['id'], 'steps' => $steps, 'cached' => $answer['cached'], 'model' => $answer['model']]);
     }
 
     // POST /api/ai/ask: найти задачи по вопросу и ответить по ним (RAG)
@@ -179,10 +191,9 @@ final class AiApiController
         if ($e->getCode() === 401) {
             json_error('AI-сервис не настроен. Обратитесь к администратору.', 502);
         }
-        $errors = config('debug') ? ['ai' => AiGuard::redact($e->getMessage())] : [];
         if ($e->getCode() === 502) {
-            json_error('AI вернул ответ в неожиданном формате', 502, $errors);
+            json_error('AI вернул ответ в неожиданном формате', 502);
         }
-        json_error('AI-сервис недоступен или отклонил запрос', 502, $errors);
+        json_error('AI-сервис недоступен или отклонил запрос', 502);
     }
 }

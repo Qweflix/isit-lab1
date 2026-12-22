@@ -33,6 +33,7 @@ final class MockClient implements AiClient
             'describe'        => $this->describe($user),
             'classify'        => str_contains($user, '[[mock:badjson]]') ? 'Приоритет высокий, теги: разное' : $this->classify($user),
             'ask'             => $this->ask($user),
+            'steps'           => str_contains($user, '[[mock:badjson]]') ? 'Нет плана' : $this->steps($user),
             'project_summary' => $this->projectSummary($user),
             default           => 'Ответ mock: ' . mb_substr(preg_replace('/\s+/u', ' ', $user), 0, 80),
         };
@@ -78,6 +79,23 @@ final class MockClient implements AiClient
         preg_match_all('/[\p{L}]{5,}/u', mb_strtolower($this->field($user, 'Название')), $m);
         $tags = array_slice(array_values(array_unique($m[0])), 0, 3);
         return json_encode(['priority' => $priority, 'tags' => $tags, 'reason' => 'Ключевые слова в названии и описании (mock)'], JSON_UNESCAPED_UNICODE);
+    }
+
+    private function steps(string $user): string
+    {
+        $topic = mb_strtolower($this->field($user, 'Название') . ' ' . $this->field($user, 'Описание'));
+        $action = match (true) {
+            str_contains($topic, 'почт'), str_contains($topic, 'письм'), str_contains($topic, 'уведомлен') =>
+                'Проверить очередь отправки и статус доставки тестового сообщения.',
+            str_contains($topic, 'доступ'), str_contains($topic, 'авторизац') =>
+                'Сверить права пользователя с согласованной ролью и проверить журнал входов.',
+            default => 'Воспроизвести проблему на тестовых данных и проверить журнал ошибок.',
+        };
+        return json_encode(['steps' => [
+            'Уточнить условия возникновения проблемы и ожидаемый результат.',
+            $action,
+            'После исправления попросить пользователя повторить действие и подтвердить результат.',
+        ]], JSON_UNESCAPED_UNICODE);
     }
 
     private function ask(string $user): string

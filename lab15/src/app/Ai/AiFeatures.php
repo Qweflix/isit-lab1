@@ -83,7 +83,40 @@ final class AiFeatures
                 $tags[] = mb_substr(trim($tag), 0, 30);
             }
         }
-        return ['priority' => $priority, 'tags' => array_slice(array_values(array_unique($tags)), 0, 5), 'reason' => mb_substr(is_string($data['reason'] ?? null) ? $data['reason'] : '', 0, 300)];
+        return [
+            'priority' => $priority,
+            'tags' => array_slice(array_values(array_unique($tags)), 0, 5),
+            'reason' => is_string($data['reason'] ?? null) ? mb_substr($data['reason'], 0, 300) : '',
+        ];
+    }
+
+    // План обработки обращения. Сотрудник проверяет шаги перед выполнением.
+    public static function stepsPrompt(array $task): array
+    {
+        $system = self::RULES . "\nЗАДАНИЕ: разбей обработку заявки на 2–5 конкретных шагов для специалиста. "
+            . 'Укажи, как проверить результат. Не проси секреты. Верни только JSON вида {"steps":["шаг 1","шаг 2"]}, до 180 символов на шаг.';
+        return [$system, AiGuard::data('task_data', [
+            'Название' => $task['title'],
+            'Описание' => $task['description'],
+        ])];
+    }
+
+    public static function parseSteps(string $text): array
+    {
+        $data = json_decode($text);
+        $steps = $data->steps ?? null;
+        if (!is_array($steps) || count($steps) < 2 || count($steps) > 5) {
+            throw new AiException('Ожидалось от двух до пяти шагов', 502);
+        }
+        $result = [];
+        foreach ($steps as $value) {
+            $step = is_string($value) ? trim($value) : '';
+            if ($step === '' || mb_strlen($step) > 180 || in_array($step, $result, true)) {
+                throw new AiException('Некорректный или повторный шаг', 502);
+            }
+            $result[] = $step;
+        }
+        return $result;
     }
 
     // ---------- Помощник по системе: ответ на вопрос по найденным задачам (ГОТОВО; разберите, как он устроен) ----------

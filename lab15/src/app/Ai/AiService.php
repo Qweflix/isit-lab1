@@ -78,7 +78,12 @@ final class AiService
                     'input_tokens' => $result['input_tokens'] ?? null, 'output_tokens' => $result['output_tokens'] ?? null];
         } catch (AiException $e) {
             $limited = str_starts_with($e->getMessage(), self::LIMIT_MESSAGE);
-            self::log($meta + ['attempts' => $e->attempts, 'http_status' => $e->getCode(), 'error' => mb_substr(AiGuard::redact($e->getMessage()), 0, 200)],
+            // Внешний сервис может процитировать ключ или текст обращения в ошибке.
+            $error = $limited ? 'Лимит участника' : 'Ошибка AI-сервиса';
+            if (str_contains(AiGuard::redact($e->getMessage()), '[ключ]')) {
+                $error .= ' [ключ]';
+            }
+            self::log($meta + ['attempts' => $e->attempts, 'http_status' => $e->getCode(), 'error' => $error],
                 $limited ? 'rate_limited' : 'error', $started, $options);
             throw $e;
         }
